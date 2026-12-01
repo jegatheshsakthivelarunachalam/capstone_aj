@@ -29,7 +29,7 @@ class GitHubReportTests(unittest.TestCase):
         self.assertIn("+++ b/docs/api.md", diff.text)
         self.assertNotIn("report-secret", diff.text)
 
-    def test_comment_includes_detailed_changes(self):
+    def test_comment_contains_summary_only(self):
         drift = DriftResult(
             has_drift=True,
             changed_facts=("paths", "operations", "schemas"),
@@ -52,11 +52,10 @@ class GitHubReportTests(unittest.TestCase):
             "# API changed\n",
         )
 
-        self.assertIn("Added path: /patients", report.comment)
-        self.assertIn("Added operation: GET /patients", report.comment)
-        self.assertIn("Added schema: Patient", report.comment)
-        self.assertIn("Added schema field: `Patient.email`", report.comment)
-        self.assertIn("Added schema field: `Patient.patient_id`", report.comment)
+        self.assertIn("Changed fact groups: 3", report.comment)
+        self.assertNotIn("/patients", report.comment)
+        self.assertNotIn("Patient", report.comment)
+        self.assertNotIn("email", report.comment)
 
     def test_builds_comment_with_counts_and_links(self):
         drift = DriftResult(
@@ -79,6 +78,21 @@ class GitHubReportTests(unittest.TestCase):
         self.assertIn("Schemas: 3", report.comment)
         self.assertIn("Workflow run", report.comment)
         self.assertIn("Suggested patch", report.comment)
+
+    def test_no_drift_comment_reports_summary_status(self):
+        drift = DriftResult(
+            has_drift=False,
+            changed_facts=(),
+            missing_facts=(),
+            path_count=1,
+            schema_count=0,
+        )
+
+        report = build_github_report(drift, "# API\n", "# API\n")
+
+        self.assertIn("API documentation is up to date", report.comment)
+        self.assertIn("Changed fact groups: 0", report.comment)
+        self.assertNotIn("Detected changes", report.comment)
 
     def test_builds_comment_without_artifact_url(self):
         drift = DriftResult(

@@ -96,12 +96,21 @@ api-doc-sync --help
 
 ## Pull-request behavior
 
-**Trust limitation:** the current workflow is PR-visible. A pull-request author
-can modify workflow steps or reporting permissions. The implementation checks
-out the base revision for verification and the PR application separately under
-`pr-app`, but this is not a fully trusted security boundary. A fully trusted
-check requires a workflow maintained on the default branch or equivalent
-protected workflow.
+The pull-request build is read-only and checks out the API sync engine from
+the protected default branch, the baseline from the PR base revision, and the
+application separately under `pr-app`. Checkout credentials are not persisted.
+The build uploads a report and patch but has no PR-write permissions.
+
+Commenting is handled by
+[api-doc-sync-report.yml](../.github/workflows/api-doc-sync-report.yml), a
+`workflow_run` workflow loaded from the default branch. It does not check out
+or execute PR code. It enforces a 10 MB limit and strict report schema, and uses
+only bounded status/count fields and GitHub-generated links. The artifact is
+still untrusted input; it is never executed, and the comment is summary-only.
+Require review for changes to `.github/workflows/api-doc-sync.yml` and
+configure repository branch protection to require the **API Documentation
+Sync** check. The reporter comment is informational and does not replace that
+required check.
 
 The workflow runs on matching pull-request file changes and:
 
@@ -111,8 +120,9 @@ The workflow runs on matching pull-request file changes and:
 4. renders candidate `docs/api.md`;
 5. compares semantic facts with the committed baseline;
 6. uploads a unified diff for 5 days on drift;
-7. fails the pull-request check;
-8. conditionally creates or updates one summary-only PR comment.
+7. fails the pull-request check on drift;
+8. uploads the report and patch artifact for 5 days;
+9. lets the protected reporter update one summary-only PR comment.
 
 The workflow never commits or pushes generated documentation.
 

@@ -1,53 +1,100 @@
 import unittest
 from pathlib import Path
+
 import yaml
 
 
+WORKFLOW_DIR = Path(".github/workflows")
+
+
 class WorkflowTests(unittest.TestCase):
-    def test_api_sync_workflow_uses_approved_security_model(self):
-        workflow = Path(".github/workflows/api-doc-sync.yml").read_text(
-            encoding="utf-8"
+    def test_pull_request_build_is_read_only_and_uses_trusted_engine(self):
+        workflow_path = WORKFLOW_DIR / "api-doc-sync.yml"
+        workflow_text = workflow_path.read_text(encoding="utf-8")
+        workflow = yaml.safe_load(workflow_text)
+
+        self.assertIn("pull_request:", workflow_text)
+        self.assertIn("windows-latest", workflow_text)
+        self.assertIn("contents: read", workflow_text)
+        self.assertNotIn("pull-requests: write", workflow_text)
+        self.assertNotIn("checks: write", workflow_text)
+        self.assertIn("persist-credentials: false", workflow_text)
+        self.assertIn("python -m pip install -e .", workflow_text)
+        self.assertNotIn("python -m pip install -e pr-app", workflow_text)
+        self.assertIn("python -m api_doc_sync", workflow_text)
+        self.assertIn("retention-days: 5", workflow_text)
+        self.assertIn("github.event.repository.default_branch", workflow_text)
+        self.assertIn("github.event.pull_request.base.sha", workflow_text)
+        self.assertIn("baseline", workflow_text)
+        self.assertIn("github.event.pull_request.head.sha", workflow_text)
+        self.assertIn("github.event.pull_request.head.repo.full_name", workflow_text)
+        self.assertIn("--baseline-root baseline", workflow_text)
+        self.assertIn(".github/workflows/api-doc-sync-report.yml", workflow_text)
+        self.assertNotIn("pull_request_target:", workflow_text)
+        self.assertNotIn("git push", workflow_text)
+        self.assertNotIn("git commit", workflow_text)
+        self.assertNotIn("reporting:", workflow_text)
+        self.assertEqual(list(workflow["jobs"]), ["build"])
+        self.assertEqual(
+            workflow["jobs"]["build"]["permissions"],
+            {"contents": "read"},
         )
 
-        self.assertIn("pull_request:", workflow)
-        self.assertIn("windows-latest", workflow)
-        self.assertIn("contents: read", workflow)
-        self.assertIn("pull-requests: write", workflow)
-        self.assertIn("retention-days: 5", workflow)
-        self.assertIn("python -m pip install -r pr-app/requirements.txt", workflow)
-        self.assertIn("python -m pip install -e pr-app", workflow)
-        self.assertIn("python -m api_doc_sync", workflow)
-        self.assertNotIn("pull_request_target:", workflow)
-        self.assertNotIn("git push", workflow)
-        self.assertNotIn("git commit", workflow)
-        self.assertIn("continue-on-error: true", workflow)
-        self.assertIn("github.event.pull_request.base.sha", workflow)
-        self.assertIn("github.event.pull_request.head.sha", workflow)
-        self.assertIn("pr-app", workflow)
-        self.assertIn("listWorkflowRunArtifacts", workflow)
-        self.assertIn("Suggested patch", workflow)
-        self.assertIn("github.event.pull_request.base.sha", workflow)
-        self.assertIn("github.event.pull_request.head.sha", workflow)
-        self.assertIn("--baseline-root .", workflow)
-        self.assertIn("continue-on-error: true", workflow)
-        self.assertIn("const { owner, repo } = context.repo;", workflow)
+    def test_protected_workflow_run_reporter_validates_artifact_and_only_summarizes(self):
+        workflow_path = WORKFLOW_DIR / "api-doc-sync-report.yml"
+        workflow_text = workflow_path.read_text(encoding="utf-8")
+        workflow = yaml.safe_load(workflow_text)
+        triggers = workflow.get("on", workflow.get(True))
 
-    def test_workflow_and_doc_sync_yaml_are_safe_valid_yaml(self):
+        self.assertIn("workflow_run:", workflow_text)
+        self.assertEqual(
+            triggers["workflow_run"]["workflows"],
+            ["API Documentation Sync"],
+        )
+        self.assertEqual(
+            triggers["workflow_run"]["types"],
+            ["completed"],
+        )
+        self.assertIn("github.event.workflow_run.event == 'pull_request'", workflow_text)
+        self.assertNotIn("actions/checkout", workflow_text)
+        self.assertNotIn("pull_request_target:", workflow_text)
+        self.assertIn("actions: read", workflow_text)
+        self.assertIn("issues: write", workflow_text)
+        self.assertIn("pull-requests: write", workflow_text)
+        self.assertIn("10 * 1024 * 1024", workflow_text)
+        self.assertIn("Number.isSafeInteger", workflow_text)
+        self.assertIn("api-doc-sync-report.json", workflow_text)
+        self.assertIn("listWorkflowRunArtifacts", workflow_text)
+        self.assertIn("Suggested patch", workflow_text)
+        self.assertIn('comment.user.login === "github-actions[bot]"', workflow_text)
+        self.assertIn("Changed fact groups", workflow_text)
+        self.assertIn("Missing facts", workflow_text)
+        self.assertNotIn("Detected changes", workflow_text)
+        self.assertNotIn("appendList", workflow_text)
+        self.assertNotIn("report.changes", workflow_text)
+        self.assertEqual(workflow_text.count("continue-on-error: true"), 1)
+        self.assertIn("reportInvalid = true", workflow_text)
+        self.assertIn("core.setFailed", workflow_text)
+
+    def test_workflow_and_doc_sync_yaml_are_valid(self):
         workflow = yaml.safe_load(
-            Path(".github/workflows/api-doc-sync.yml").read_text(
+            (WORKFLOW_DIR / "api-doc-sync.yml").read_text(encoding="utf-8")
+        )
+        reporter = yaml.safe_load(
+            (WORKFLOW_DIR / "api-doc-sync-report.yml").read_text(
                 encoding="utf-8"
             )
         )
         config = yaml.safe_load(
-            Path(".github/doc-sync.yml").read_text(
-                encoding="utf-8"
-            )
+            Path(".github/doc-sync.yml").read_text(encoding="utf-8")
         )
 
         self.assertIsInstance(workflow, dict)
         self.assertIn("jobs", workflow)
         self.assertIn("build", workflow["jobs"])
-        self.assertIn("reporting", workflow["jobs"])
+        self.assertIsInstance(reporter, dict)
+        self.assertIn("jobs", reporter)
+        self.assertIn("report", reporter["jobs"])
         self.assertIsInstance(config, dict)
         self.assertIn("startup_command", config)
         self.assertIn("openapi_url", config)

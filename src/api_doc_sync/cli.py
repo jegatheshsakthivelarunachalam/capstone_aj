@@ -91,7 +91,11 @@ def run(
             "has_drift": bool(drift and drift.has_drift),
             "missing_baseline": baseline_markdown is None,
             "changed_facts": list(drift.changed_facts) if drift else [],
-            "missing_facts": list(drift.missing_facts) if drift else [],
+            "missing_facts": (
+                list(drift.missing_facts)
+                if drift
+                else list(model.missing_facts)
+            ),
             "changes": getattr(drift, "changes", {}) if drift else {},
             "path_count": (
                 drift.path_count

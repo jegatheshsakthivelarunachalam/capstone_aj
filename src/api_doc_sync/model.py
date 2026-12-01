@@ -41,8 +41,31 @@ def _canonical_json(value: object) -> dict[str, object]:
     if not isinstance(value, Mapping):
         raise TypeError("Expected a mapping for canonical JSON data.")
     return json.loads(
-        json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        json.dumps(value, separators=(",", ":"), ensure_ascii=False)
     )
+
+
+@dataclass(frozen=True)
+class TagFact:
+    name: str = NOT_FOUND
+    description: str = NOT_FOUND
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "name", missing(self.name))
+        object.__setattr__(self, "description", missing(self.description))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "description": self.description,
+        }
+
+    @classmethod
+    def from_dict(cls, value: Mapping[str, object]) -> "TagFact":
+        return cls(
+            name=missing(value.get("name")),
+            description=missing(value.get("description")),
+        )
 
 
 @dataclass(frozen=True)
@@ -205,6 +228,7 @@ class OperationFact:
     parameters: tuple[ParameterFact, ...] = ()
     request_body: RequestBodyFact | None = None
     responses: tuple[ResponseFact, ...] = ()
+    tags: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "path", missing(self.path))
@@ -217,6 +241,11 @@ class OperationFact:
             else NOT_FOUND,
         )
         object.__setattr__(self, "summary", missing(self.summary))
+        object.__setattr__(
+            self,
+            "tags",
+            tuple(missing(tag) for tag in self.tags),
+        )
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -230,17 +259,21 @@ class OperationFact:
             ),
             "responses": [response.to_dict() for response in self.responses],
             "summary": self.summary,
+            "tags": list(self.tags),
         }
 
     @classmethod
     def from_dict(cls, value: Mapping[str, object]) -> "OperationFact":
         raw_parameters = value.get("parameters", [])
         raw_responses = value.get("responses", [])
+        raw_tags = value.get("tags", [])
         raw_request_body = value.get("request_body")
         if not isinstance(raw_parameters, list):
             raw_parameters = []
         if not isinstance(raw_responses, list):
             raw_responses = []
+        if not isinstance(raw_tags, list):
+            raw_tags = []
         normalized_method = missing(value.get("method"))
         return cls(
             path=missing(value.get("path")),
@@ -265,6 +298,7 @@ class OperationFact:
                 for item in raw_responses
                 if isinstance(item, Mapping)
             ),
+            tags=tuple(tag for tag in raw_tags if isinstance(tag, str)),
         )
 
 
@@ -300,6 +334,8 @@ class CanonicalApiModel:
     operations: tuple[OperationFact, ...] = ()
     schemas: tuple[SchemaFact, ...] = ()
     facts: dict[str, object] = field(default_factory=dict)
+    tags: tuple[TagFact, ...] = ()
+    missing_facts: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "openapi_version", missing(self.openapi_version))
@@ -331,6 +367,7 @@ class CanonicalApiModel:
                     )
                     for response in operation.responses
                 ),
+                tags=tuple(operation.tags),
             )
             for operation in self.operations
         )
@@ -341,6 +378,8 @@ class CanonicalApiModel:
             operations=operations,
             schemas=schemas,
             facts=dict(self.facts),
+            tags=tuple(self.tags),
+            missing_facts=tuple(self.missing_facts),
         )
 
     def to_dict(self) -> dict[str, object]:
@@ -355,6 +394,8 @@ class CanonicalApiModel:
             "paths": [path.to_dict() for path in model.paths],
             "schema_count": len(model.schemas),
             "schemas": [schema.to_dict() for schema in model.schemas],
+            "tags": [tag.to_dict() for tag in model.tags],
+            "missing_facts": list(model.missing_facts),
         }
 
     @classmethod
@@ -362,12 +403,18 @@ class CanonicalApiModel:
         raw_paths = value.get("paths", [])
         raw_operations = value.get("operations", [])
         raw_schemas = value.get("schemas", [])
+        raw_tags = value.get("tags", [])
+        raw_missing_facts = value.get("missing_facts", [])
         if not isinstance(raw_paths, list):
             raw_paths = []
         if not isinstance(raw_operations, list):
             raw_operations = []
         if not isinstance(raw_schemas, list):
             raw_schemas = []
+        if not isinstance(raw_tags, list):
+            raw_tags = []
+        if not isinstance(raw_missing_facts, list):
+            raw_missing_facts = []
         return cls(
             openapi_version=missing(value.get("openapi_version")),
             paths=tuple(
@@ -386,6 +433,14 @@ class CanonicalApiModel:
                 if isinstance(item, Mapping)
             ),
             facts={},
+            tags=tuple(
+                TagFact.from_dict(item)
+                for item in raw_tags
+                if isinstance(item, Mapping)
+            ),
+            missing_facts=tuple(
+                fact for fact in raw_missing_facts if isinstance(fact, str)
+            ),
         )
 
 
@@ -398,7 +453,6 @@ def serialize_metadata(model: CanonicalApiModel) -> str:
     sanitized_payload = sanitize_for_metadata(unsanitized_payload)
     payload = json.dumps(
         sanitized_payload,
-        sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
     )

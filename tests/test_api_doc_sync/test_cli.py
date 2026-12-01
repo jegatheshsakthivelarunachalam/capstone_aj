@@ -74,6 +74,7 @@ class CliTests(unittest.TestCase):
         model = CanonicalApiModel(
             openapi_version="3.1.0",
             operations=(OperationFact(path="/health", method="GET"),),
+            missing_facts=("GET /health: response description",),
         )
         config = Mock(
             startup_command="python app.py",
@@ -96,6 +97,10 @@ class CliTests(unittest.TestCase):
         lifecycle.stop.assert_called_once()
         self.assertEqual(result.exit_code, 1)
         self.assertTrue(result.report["missing_baseline"])
+        self.assertEqual(
+            result.report["missing_facts"],
+            ["GET /health: response description"],
+        )
 
     def test_no_drift_returns_success(self):
         model = CanonicalApiModel(

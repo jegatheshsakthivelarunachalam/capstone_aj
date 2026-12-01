@@ -1,0 +1,180 @@
+name: API Documentation Sync Reporter
+
+on:
+  workflow_run:
+    workflows: ["API Documentation Sync"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Download the completed build report
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: api-doc-sync-report
+          path: report
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+
+      - name: Create or update summary-only PR comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("fs");
+            const { owner, repo } = context.repo;
+            const run = context.payload.workflow_run;
+            const pullRequests = Array.isArray(run.pull_requests)
+              ? run.pull_requests
+              : [];
+            const pullRequest = pullRequests.find(
+              item => Number.isSafeInteger(item.number) && item.number > 0
+            );
+
+            if (!pullRequest) {
+              throw new Error("The completed workflow run has no associated pull request.");
+            }
+
+            const reportPath = "report/api-doc-sync-report.json";
+            let report = null;
+            let reportInvalid = true;
+
+            if (fs.existsSync(reportPath)) {
+              try {
+                const stat = fs.statSync(reportPath);
+                if (stat.size <= 10 * 1024 * 1024) {
+                  const parsed = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+                  const expectedKeys = [
+                    "changes",
+                    "changed_facts",
+                    "has_drift",
+                    "missing_baseline",
+                    "missing_facts",
+                    "patch_path",
+                    "path_count",
+                    "schema_count"
+                  ];
+                  const actualKeys = Object.keys(parsed).sort();
+                  const allowedKeys = [...expectedKeys].sort();
+                  const isObject =
+                    parsed !== null &&
+                    typeof parsed === "object" &&
+                    !Array.isArray(parsed);
+                  const validStrings = (items, maxItems, maxLength) =>
+                    Array.isArray(items) &&
+                    items.length <= maxItems &&
+                    items.every(
+                      item => typeof item === "string" && item.length <= maxLength
+                    );
+                  const validCount = (value, max) =>
+                    Number.isSafeInteger(value) && value >= 0 && value <= max;
+
+                  if (
+                    isObject &&
+                    JSON.stringify(actualKeys) === JSON.stringify(allowedKeys) &&
+                    typeof parsed.has_drift === "boolean" &&
+                    typeof parsed.missing_baseline === "boolean" &&
+                    validStrings(parsed.changed_facts, 16, 128) &&
+                    validStrings(parsed.missing_facts, 100000, 2048) &&
+                    validCount(parsed.path_count, 500) &&
+                    validCount(parsed.schema_count, 500) &&
+                    parsed.changes !== null &&
+                    typeof parsed.changes === "object" &&
+                    !Array.isArray(parsed.changes) &&
+                    typeof parsed.patch_path === "string" &&
+                    parsed.patch_path.length <= 4096 &&
+                    !(parsed.has_drift && run.conclusion === "success") &&
+                    !(parsed.missing_baseline && run.conclusion === "success")
+                  ) {
+                    report = parsed;
+                    reportInvalid = false;
+                  }
+                }
+              } catch (error) {
+                core.warning("The API documentation report artifact could not be validated.");
+              }
+            }
+
+            const runId = run.id;
+            let artifactUrl = null;
+            const artifacts = await github.rest.actions.listWorkflowRunArtifacts({
+              owner,
+              repo,
+              run_id: runId,
+              per_page: 100
+            });
+            const artifact = artifacts.data.artifacts.find(
+              item => item.name === "api-doc-sync-report" && !item.expired
+            );
+            if (artifact) {
+              artifactUrl =
+                `${context.serverUrl}/${owner}/${repo}/actions/runs/${runId}/artifacts/${artifact.id}`;
+            }
+
+            const marker = "<!-- api-doc-sync-drift -->";
+            const statusTitle = reportInvalid
+              ? "## API documentation report unavailable or invalid"
+              : report.missing_baseline
+              ? "## API documentation baseline missing"
+              : report.has_drift
+              ? "## API documentation drift detected"
+              : run.conclusion === "success"
+              ? "## API documentation is up to date"
+              : "## API documentation check failed";
+            const body = [
+              marker,
+              statusTitle,
+              `- Changed fact groups: ${report ? report.changed_facts.length : 0}`,
+              `- Paths: ${report ? report.path_count : 0}`,
+              `- Schemas: ${report ? report.schema_count : 0}`,
+              `- Missing facts: ${report ? report.missing_facts.length : 0}`,
+              `[Workflow run](${context.serverUrl}/${owner}/${repo}/actions/runs/${runId})`
+            ];
+
+            if (artifactUrl) {
+              body.push(`[Suggested patch](${artifactUrl})`);
+            }
+
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              { owner, repo, issue_number: pullRequest.number, per_page: 100 }
+            );
+            const existing = comments.find(
+              comment =>
+                comment.user &&
+                comment.user.login === "github-actions[bot]" &&
+                comment.body &&
+                comment.body.includes(marker)
+            );
+            const bodyText = body.join("\n");
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body: bodyText
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: pullRequest.number,
+                body: bodyText
+              });
+            }
+
+            if (reportInvalid) {
+              core.setFailed("The API documentation summary artifact is missing or invalid.");
+            }

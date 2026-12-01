@@ -13,6 +13,7 @@ from src.api_doc_sync.model import (
     RequestBodyFact,
     ResponseFact,
     SchemaFact,
+    TagFact,
     deserialize_metadata,
     serialize_metadata,
 )
@@ -40,6 +41,7 @@ class CanonicalApiModelTests(unittest.TestCase):
                     path="/pets",
                     method="get",
                     summary="List pets",
+                    tags=("Pets", "Read"),
                     parameters=(
                         ParameterFact(
                             name="limit",
@@ -95,6 +97,8 @@ class CanonicalApiModelTests(unittest.TestCase):
                     schema={"type": "object", "properties": {}},
                 ),
             ),
+            missing_facts=("GET /pets: parameter schema",),
+            tags=(TagFact(name="Pets", description="Pet endpoints"),),
         )
 
         restored = CanonicalApiModel.from_dict(model.to_dict())
@@ -104,6 +108,23 @@ class CanonicalApiModelTests(unittest.TestCase):
         self.assertEqual(restored.operations[0].method, "GET")
         self.assertEqual(restored.operations[0].summary, "List pets")
         self.assertEqual(restored.operations[0].responses[0].status, "200")
+        self.assertEqual(restored.tags, model.tags)
+        self.assertEqual(restored.missing_facts, model.missing_facts)
+        self.assertEqual(restored.operations[0].tags, ("Pets", "Read"))
+
+    def test_old_metadata_without_tags_remains_compatible(self):
+        model = CanonicalApiModel.from_dict(
+            {
+                "model_version": 1,
+                "openapi_version": "3.1.0",
+                "paths": [],
+                "operations": [{"path": "/health", "method": "GET"}],
+                "schemas": [],
+            }
+        )
+
+        self.assertEqual(model.tags, ())
+        self.assertEqual(model.operations[0].tags, ())
 
     def test_metadata_round_trip(self):
         model = CanonicalApiModel(
@@ -166,6 +187,29 @@ class CanonicalApiModelTests(unittest.TestCase):
         self.assertEqual(
             tuple(parameter.name for parameter in restored.operations[0].parameters),
             ("z", "a"),
+        )
+
+    def test_metadata_preserves_declared_schema_property_order(self):
+        model = CanonicalApiModel(
+            schemas=(
+                SchemaFact(
+                    name="Sample",
+                    schema={
+                        "type": "object",
+                        "properties": {
+                            "zField": {"type": "string"},
+                            "aField": {"type": "integer"},
+                        },
+                    },
+                ),
+            ),
+        )
+
+        restored = deserialize_metadata(serialize_metadata(model))
+
+        self.assertEqual(
+            tuple(restored.schemas[0].schema["properties"]),
+            ("zField", "aField"),
         )
 
     def test_nested_collections_have_stable_order(self):

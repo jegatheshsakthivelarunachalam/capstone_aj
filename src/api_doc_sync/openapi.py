@@ -24,8 +24,9 @@ from .model import (
     RequestBodyFact,
     ResponseFact,
     SchemaFact,
+    TagFact,
 )
-from .security import redact_url
+from .security import redact_text, redact_url, sanitize_for_metadata
 
 MAX_OPENAPI_BYTES = 10 * 1024 * 1024
 MAX_PATHS = 500
@@ -372,11 +373,11 @@ class LocalRefResolver:
             return {"type": NOT_FOUND}
 
         resolved: dict[str, Any] = {}
-        for key, value in sorted(schema.items(), key=lambda item: str(item[0])):
+        for key, value in schema.items():
             if key in {"properties", "items", "allOf", "oneOf", "anyOf"}:
                 if isinstance(value, dict):
                     nested_items: dict[str, Any] = {}
-                    for nested_key, nested_value in sorted(value.items(), key=lambda item: str(item[0])):
+                    for nested_key, nested_value in value.items():
                         nested_items[str(nested_key)] = self.resolve_schema(
                             nested_value,
                             spec,
@@ -406,16 +407,36 @@ def _schema_fact(
     schema: Any,
     spec: Mapping[str, Any],
     resolver: LocalRefResolver,
+    missing_facts: list[str],
+    location: str,
 ) -> SchemaFact:
     resolved = resolver.resolve_schema(schema, spec)
-    from .security import sanitize_for_metadata
-
     sanitized = sanitize_for_metadata(resolved)
+    if _contains_not_found(sanitized):
+        missing_facts.append(redact_text(f"{location}: unresolved schema"))
     return SchemaFact(
         name=name,
         media_type=media_type,
         schema=sanitized,
     )
+
+
+def _contains_not_found(value: Any) -> bool:
+    if isinstance(value, dict):
+        return value.get("type") == NOT_FOUND or any(
+            _contains_not_found(child) for child in value.values()
+        )
+    if isinstance(value, list):
+        return any(_contains_not_found(child) for child in value)
+    return False
+
+
+def _record_missing(
+    missing_facts: list[str],
+    location: str,
+    fact: str,
+) -> None:
+    missing_facts.append(redact_text(f"{location}: {fact}"))
 
 
 def extract_openapi_model(raw_spec: Mapping[str, Any]) -> CanonicalApiModel:
@@ -428,27 +449,71 @@ def extract_openapi_model(raw_spec: Mapping[str, Any]) -> CanonicalApiModel:
     paths: list[PathFact] = []
     operations: list[OperationFact] = []
     schemas: list[SchemaFact] = []
+    tags: list[TagFact] = []
+    missing_facts: list[str] = []
+
+    if "tags" in spec:
+        raw_tags = spec.get("tags")
+        if not isinstance(raw_tags, list):
+            _record_missing(missing_facts, "document", "tags")
+        else:
+            for index, raw_tag in enumerate(raw_tags):
+                if not isinstance(raw_tag, dict):
+                    _record_missing(missing_facts, f"tag {index}", "object")
+                    tags.append(TagFact())
+                    continue
+                name = raw_tag.get("name")
+                if not isinstance(name, str) or not name.strip():
+                    _record_missing(missing_facts, f"tag {index}", "name")
+                description = raw_tag.get("description")
+                if (
+                    "description" in raw_tag
+                    and not isinstance(description, str)
+                ):
+                    _record_missing(
+                        missing_facts,
+                        f"tag {index}",
+                        "description",
+                    )
+                tags.append(
+                    TagFact(
+                        name=(
+                            name
+                            if isinstance(name, str) and name.strip()
+                            else NOT_FOUND
+                        ),
+                        description=(
+                            description
+                            if isinstance(description, str) and description.strip()
+                            else NOT_FOUND
+                        ),
+                    )
+                )
 
     components = spec.get("components")
     if isinstance(components, dict):
         component_schemas = components.get("schemas")
         if isinstance(component_schemas, dict):
-            for name in sorted(component_schemas, key=str):
+            for name, raw_schema in component_schemas.items():
                 schemas.append(
                     _schema_fact(
                         str(name),
                         "schema",
-                        component_schemas[name],
+                        raw_schema,
                         spec,
                         resolver,
+                        missing_facts,
+                        f"schema {name}",
                     )
                 )
 
     for path in spec["paths"]:
         if not isinstance(path, str):
+            _record_missing(missing_facts, "path", "name")
             continue
         path_item = spec["paths"][path]
         if not isinstance(path_item, dict):
+            _record_missing(missing_facts, f"path {path}", "path item")
             continue
         path_summary = path_item.get("summary")
         paths.append(
@@ -462,6 +527,8 @@ def extract_openapi_model(raw_spec: Mapping[str, Any]) -> CanonicalApiModel:
             )
         )
         path_parameters = path_item.get("parameters")
+        if "parameters" in path_item and not isinstance(path_parameters, list):
+            _record_missing(missing_facts, f"path {path}", "parameters")
         if not isinstance(path_parameters, list):
             path_parameters = []
 
@@ -470,33 +537,104 @@ def extract_openapi_model(raw_spec: Mapping[str, Any]) -> CanonicalApiModel:
                 continue
             operation = spec["paths"][path][method]
             if not isinstance(operation, dict):
+                _record_missing(
+                    missing_facts,
+                    f"{method.upper()} {path}",
+                    "operation",
+                )
                 operation = {}
 
+            operation_location = f"{method.upper()} {path}"
+            operation_tags: list[str] = []
+            if "tags" in operation:
+                raw_operation_tags = operation.get("tags")
+                if not isinstance(raw_operation_tags, list):
+                    _record_missing(missing_facts, operation_location, "tags")
+                else:
+                    for index, tag in enumerate(raw_operation_tags):
+                        if not isinstance(tag, str) or not tag.strip():
+                            _record_missing(
+                                missing_facts,
+                                operation_location,
+                                f"tag {index}",
+                            )
+                        else:
+                            operation_tags.append(tag)
+
             parameters: list[ParameterFact] = []
-            for raw_parameter in list(path_parameters) + (
-                operation.get("parameters", [])
-                if isinstance(operation.get("parameters"), list)
-                else []
+            operation_parameters = operation.get("parameters", [])
+            if (
+                "parameters" in operation
+                and not isinstance(operation_parameters, list)
+            ):
+                _record_missing(missing_facts, operation_location, "parameters")
+            if not isinstance(operation_parameters, list):
+                operation_parameters = []
+            for parameter_index, raw_parameter in enumerate(
+                list(path_parameters) + operation_parameters
             ):
                 if not isinstance(raw_parameter, dict):
+                    _record_missing(
+                        missing_facts,
+                        operation_location,
+                        f"parameter {parameter_index}",
+                    )
                     continue
+                unresolved_parameter_reference = False
                 if isinstance(raw_parameter.get("$ref"), str):
                     resolved = resolver.resolve(spec, raw_parameter["$ref"])
                     if not isinstance(resolved, dict):
                         resolved = {}
+                    if _contains_not_found(resolved):
+                        _record_missing(
+                            missing_facts,
+                            operation_location,
+                            f"parameter {parameter_index} reference",
+                        )
+                        unresolved_parameter_reference = True
                 else:
                     resolved = raw_parameter
                 name = resolved.get("name")
                 location = resolved.get("in")
                 required = resolved.get("required")
                 raw_schema = resolved.get("schema")
+                if not unresolved_parameter_reference:
+                    if not isinstance(name, str) or not name.strip():
+                        _record_missing(missing_facts, operation_location, "parameter name")
+                    if not isinstance(location, str) or not location.strip():
+                        _record_missing(missing_facts, operation_location, "parameter location")
+                    elif location not in {"query", "header", "path", "cookie"}:
+                        _record_missing(
+                            missing_facts,
+                            operation_location,
+                            "parameter location",
+                        )
+                    elif location == "path" and required is not True:
+                        _record_missing(
+                            missing_facts,
+                            operation_location,
+                            "path parameter required",
+                        )
+                    elif "required" in resolved and not isinstance(required, bool):
+                        _record_missing(
+                            missing_facts,
+                            operation_location,
+                            "parameter required",
+                        )
                 resolved_schema = (
                     resolver.resolve_schema(raw_schema, spec)
                     if isinstance(raw_schema, dict)
                     else {"type": NOT_FOUND}
                 )
-                from .security import sanitize_for_metadata
-
+                if (
+                    not unresolved_parameter_reference
+                    and _contains_not_found(resolved_schema)
+                ):
+                    _record_missing(
+                        missing_facts,
+                        operation_location,
+                        "parameter schema",
+                    )
                 parameters.append(
                     ParameterFact(
                         name=str(name) if isinstance(name, str) and name else NOT_FOUND,
@@ -507,16 +645,41 @@ def extract_openapi_model(raw_spec: Mapping[str, Any]) -> CanonicalApiModel:
                 )
 
             request_body_fact: RequestBodyFact | None = None
-            raw_request_body = operation.get("request_body")
-            if not isinstance(raw_request_body, dict):
-                raw_request_body = None
-            if raw_request_body is not None:
+            if "requestBody" in operation:
+                raw_request_body = operation.get("requestBody")
+                if isinstance(raw_request_body, dict) and isinstance(
+                    raw_request_body.get("$ref"),
+                    str,
+                ):
+                    raw_request_body = resolver.resolve(
+                        spec,
+                        raw_request_body["$ref"],
+                    )
+                if not isinstance(raw_request_body, dict) or _contains_not_found(
+                    raw_request_body
+                ):
+                    _record_missing(
+                        missing_facts,
+                        operation_location,
+                        "request body",
+                    )
+                    raw_request_body = {}
                 request_schemas: list[SchemaFact] = []
                 content = raw_request_body.get("content")
-                if isinstance(content, dict):
-                    for media_type in sorted(content, key=str):
-                        media = content[media_type]
+                if not isinstance(content, dict) or not content:
+                    _record_missing(
+                        missing_facts,
+                        operation_location,
+                        "request body content",
+                    )
+                else:
+                    for media_type, media in content.items():
                         if not isinstance(media, dict):
+                            _record_missing(
+                                missing_facts,
+                                operation_location,
+                                f"request body media type {media_type}",
+                            )
                             continue
                         schema = media.get("schema")
                         if isinstance(schema, dict):
@@ -527,37 +690,104 @@ def extract_openapi_model(raw_spec: Mapping[str, Any]) -> CanonicalApiModel:
                                     schema,
                                     spec,
                                     resolver,
+                                    missing_facts,
+                                    f"{operation_location} request body",
                                 )
+                            )
+                        elif "schema" in media:
+                            _record_missing(
+                                missing_facts,
+                                operation_location,
+                                f"request body schema {media_type}",
                             )
                 request_body_fact = RequestBodyFact(
                     required=raw_request_body.get("required") is True,
                     schemas=tuple(request_schemas),
                 )
+                if (
+                    "required" in raw_request_body
+                    and not isinstance(raw_request_body.get("required"), bool)
+                ):
+                    _record_missing(
+                        missing_facts,
+                        operation_location,
+                        "request body required",
+                    )
 
             response_facts: list[ResponseFact] = []
             raw_responses = operation.get("responses")
             if not isinstance(raw_responses, dict):
+                _record_missing(missing_facts, operation_location, "responses")
                 raw_responses = {}
-            for status in sorted(raw_responses, key=str):
-                response = raw_responses[status]
-                if not isinstance(response, dict):
+            elif not raw_responses:
+                _record_missing(missing_facts, operation_location, "responses")
+            for status, response in raw_responses.items():
+                response_location = f"{operation_location} response {status}"
+                unresolved_response_reference = False
+                invalid_response_object = not isinstance(response, dict)
+                if invalid_response_object:
+                    _record_missing(missing_facts, response_location, "object")
                     response = {}
+                elif isinstance(response.get("$ref"), str):
+                    response = resolver.resolve(spec, response["$ref"])
+                    if not isinstance(response, dict) or _contains_not_found(response):
+                        _record_missing(
+                            missing_facts,
+                            response_location,
+                            "reference",
+                        )
+                        response = {}
+                        unresolved_response_reference = True
                 description = response.get("description")
+                if (
+                    not unresolved_response_reference
+                    and not invalid_response_object
+                    and (
+                        not isinstance(description, str)
+                        or not description.strip()
+                    )
+                ):
+                    _record_missing(
+                        missing_facts,
+                        response_location,
+                        "description",
+                    )
                 headers: list[HeaderFact] = []
                 raw_headers = response.get("headers")
                 if isinstance(raw_headers, dict):
-                    for header_name in sorted(raw_headers, key=str):
-                        raw_header = raw_headers[header_name]
-                        if not isinstance(raw_header, dict):
+                    for header_name, raw_header in raw_headers.items():
+                        invalid_header_object = not isinstance(raw_header, dict)
+                        if invalid_header_object:
+                            _record_missing(
+                                missing_facts,
+                                response_location,
+                                f"header {header_name}",
+                            )
                             raw_header = {}
                         raw_schema = raw_header.get("schema")
+                        if (
+                            "required" in raw_header
+                            and not isinstance(raw_header.get("required"), bool)
+                        ):
+                            _record_missing(
+                                missing_facts,
+                                response_location,
+                                f"header {header_name} required",
+                            )
                         resolved_header_schema = (
                             resolver.resolve_schema(raw_schema, spec)
                             if isinstance(raw_schema, dict)
                             else {"type": NOT_FOUND}
                         )
-                        from .security import sanitize_for_metadata
-
+                        if (
+                            not invalid_header_object
+                            and _contains_not_found(resolved_header_schema)
+                        ):
+                            _record_missing(
+                                missing_facts,
+                                response_location,
+                                f"header {header_name} schema",
+                            )
                         headers.append(
                             HeaderFact(
                                 name=str(header_name),
@@ -565,13 +795,23 @@ def extract_openapi_model(raw_spec: Mapping[str, Any]) -> CanonicalApiModel:
                                 schema=sanitize_for_metadata(resolved_header_schema),
                             )
                         )
+                elif "headers" in response:
+                    _record_missing(
+                        missing_facts,
+                        response_location,
+                        "headers",
+                    )
 
                 response_schemas: list[SchemaFact] = []
                 content = response.get("content")
                 if isinstance(content, dict):
-                    for media_type in sorted(content, key=str):
-                        media = content[media_type]
+                    for media_type, media in content.items():
                         if not isinstance(media, dict):
+                            _record_missing(
+                                missing_facts,
+                                response_location,
+                                f"media type {media_type}",
+                            )
                             continue
                         schema = media.get("schema")
                         if isinstance(schema, dict):
@@ -582,9 +822,22 @@ def extract_openapi_model(raw_spec: Mapping[str, Any]) -> CanonicalApiModel:
                                     schema,
                                     spec,
                                     resolver,
+                                    missing_facts,
+                                    f"{response_location} media type {media_type}",
                                 )
                             )
-                from .security import redact_text
+                        elif "schema" in media:
+                            _record_missing(
+                                missing_facts,
+                                response_location,
+                                f"schema {media_type}",
+                            )
+                elif "content" in response:
+                    _record_missing(
+                        missing_facts,
+                        response_location,
+                        "content",
+                    )
 
                 response_facts.append(
                     ResponseFact(
@@ -600,8 +853,6 @@ def extract_openapi_model(raw_spec: Mapping[str, Any]) -> CanonicalApiModel:
                 )
 
             summary = operation.get("summary")
-            from .security import redact_text
-
             operations.append(
                 OperationFact(
                     path=path,
@@ -614,6 +865,7 @@ def extract_openapi_model(raw_spec: Mapping[str, Any]) -> CanonicalApiModel:
                     parameters=tuple(parameters),
                     request_body=request_body_fact,
                     responses=tuple(response_facts),
+                    tags=tuple(operation_tags),
                 )
             )
 
@@ -622,4 +874,6 @@ def extract_openapi_model(raw_spec: Mapping[str, Any]) -> CanonicalApiModel:
         paths=tuple(paths),
         operations=tuple(operations),
         schemas=tuple(schemas),
+        tags=tuple(tags),
+        missing_facts=tuple(missing_facts),
     )

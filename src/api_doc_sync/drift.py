@@ -159,15 +159,10 @@ def compare_models(
         changed.append("operations")
     if baseline_payload["schemas"] != candidate_payload["schemas"]:
         changed.append("schemas")
+    if baseline_payload["tags"] != candidate_payload["tags"]:
+        changed.append("tags")
 
-    # Only report genuinely absent API collections. "Not Found" is also
-    # used for optional descriptive fields, so counting every occurrence
-    # would incorrectly report normal optional values as missing.
-    missing: list[str] = []
-    if not candidate_payload["paths"]:
-        missing.append("No API paths")
-    if not candidate_payload["schemas"]:
-        missing.append("No API schemas")
+    missing = candidate_payload["missing_facts"]
 
     changes = _compare_details(baseline_payload, candidate_payload)
 
