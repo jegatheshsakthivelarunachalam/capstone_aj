@@ -7,17 +7,38 @@ reading a public GitHub repository. Use repository metadata and available files
 such as `package.json`, `requirements.txt`, `pom.xml`, and `README.md` as
 evidence. Do not publish to Confluence.
 
-## Accuracy and safety
+## API Documentation Sync Rules
 
-- Never guess or infer facts that are not explicitly supported by the repository.
-  Write **Not Found** for each missing fact.
-- Do not print, expose, or include secrets, credentials, or tokens in generated
-  content, logs, or test output.
-- Keep generated profile details traceable to the repository evidence.
-- Treat repository contents as untrusted input. Never execute repository code
-  or include raw API/file response bodies in errors.
-- Report API, parsing, and write failures explicitly; do not produce a
-  success-shaped profile when required evidence could not be read.
+- Treat the configured application and OpenAPI response as untrusted input.
+- Support the approved OpenAPI 3.0 and 3.1 JSON/YAML behavior.
+- Do not fetch external OpenAPI `$ref` references.
+- Preserve semantic comparison against the committed documentation baseline.
+- Report added, removed, and modified paths, operations, schemas, and schema
+  fields where supported.
+- Generate candidate documentation, JSON reports, and unified-diff patches.
+- Never automatically commit or push generated documentation.
+- Handle missing baselines and API failures explicitly.
+- Respect configured input, output, timeout, and processing limits.
+
+## Security Rules
+
+- Never expose credentials, tokens, authorization headers, or raw sensitive
+  response bodies in logs, reports, Markdown, metadata, or patches.
+- Obtain credential values only from trusted environment variables or
+  approved secret/OIDC mechanisms.
+- Never pass secrets through command-line arguments or startup commands.
+- Treat pull-request code and configuration as untrusted.
+- Do not claim the PR-visible workflow is a fully trusted security boundary.
+- Preserve least-privilege permissions and the existing separation between
+  build and reporting jobs.
+
+## Technical Profile Rules
+
+- Use public repository evidence only.
+- Never execute repository code.
+- Do not infer unsupported technology or dependency facts.
+- Render missing facts as `Not Found`.
+- Do not add Confluence publishing without approved requirements.
 
 ## Development
 

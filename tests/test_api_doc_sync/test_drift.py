@@ -14,6 +14,7 @@ from src.api_doc_sync.model import (
     OperationFact,
     PathFact,
     SchemaFact,
+    TagFact,
 )
 
 from src.api_doc_sync.errors import ParseError
@@ -49,6 +50,21 @@ class DriftTests(unittest.TestCase):
         self.assertTrue(result.has_drift)
         self.assertIn("operations", result.changed_facts)
 
+    def test_tag_changes_are_semantic_drift(self):
+        baseline = CanonicalApiModel(
+            openapi_version="3.1.0",
+            tags=(TagFact(name="Pets"),),
+        )
+        candidate = CanonicalApiModel(
+            openapi_version="3.1.0",
+            tags=(TagFact(name="Animals"),),
+        )
+
+        result = compare_models(baseline, candidate)
+
+        self.assertTrue(result.has_drift)
+        self.assertIn("tags", result.changed_facts)
+
     def test_missing_baseline_is_explicit_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "docs" / "api.md"
@@ -62,12 +78,27 @@ class DriftTests(unittest.TestCase):
             with self.assertRaises(ParseError):
                 load_baseline(str(path))
 
-    def test_missing_fields_are_reported(self):
+    def test_empty_optional_collections_are_not_missing_facts(self):
         model = CanonicalApiModel(openapi_version="3.1.0")
 
         result = compare_models(model, model)
 
-        self.assertTrue(result.missing_facts)
+        self.assertEqual(result.missing_facts, ())
+
+    def test_expected_invalid_and_unresolved_facts_are_counted(self):
+        baseline = CanonicalApiModel(openapi_version="3.1.0")
+        candidate = CanonicalApiModel(
+            openapi_version="3.1.0",
+            missing_facts=(
+                "GET /pets: responses",
+                "response 200: description",
+                "schema Pet: unresolved schema",
+            ),
+        )
+
+        result = compare_models(baseline, candidate)
+
+        self.assertEqual(result.missing_facts, candidate.missing_facts)
 
     def test_added_operation_is_reported_in_detail(self):
         baseline = CanonicalApiModel(

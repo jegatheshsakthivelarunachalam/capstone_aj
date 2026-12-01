@@ -37,9 +37,10 @@ counts.
 
 ### Phase 5 — GitHub Actions integration
 
-Add the pull-request workflow with read-only build and conditional reporting
-jobs. The workflow invokes the completed CLI; it does not duplicate parsing,
-generation, or drift logic.
+Add a read-only pull-request build workflow and a protected default-branch
+`workflow_run` reporter. The reporter validates its summary artifact and never
+checks out or executes PR code. The workflow invokes the completed CLI; it does
+not duplicate parsing, generation, or drift logic.
 
 ### Phase 6 — Integration and verification
 
@@ -69,8 +70,8 @@ implementation.
 | T11 | P0 | Implement baseline/candidate parser and semantic drift | `src/api_doc_sync/drift.py`, `tests/test_api_doc_sync/test_drift.py`, fixtures under `tests/fixtures/baseline/` and `tests/fixtures/candidate/` | T03, T10 | Shared parser reads baseline/candidate metadata and visible facts; ignores formatting/whitespace; reports changed/missing paths/schemas/facts; missing baseline fails explicitly | FR-19, FR-20, FR-21, Edge Cases; DR-02, DR-08, DR-10 |
 | T12 | P0 | Implement unified diff and sanitized report model | `src/api_doc_sync/drift.py`, `src/api_doc_sync/github_report.py`, `tests/test_api_doc_sync/test_report.py` | T04, T10, T11 | Creates unified diff and summary counts, missing-fact count, workflow/artifact link fields, and no secret/raw-body content; valid candidate can create full replacement patch for missing baseline | FR-22, FR-23, FR-24, FR-18; DR-03, DR-08 |
 | T13 | P0 | Implement CLI lifecycle and pipeline orchestration | `src/api_doc_sync/__main__.py`, `src/api_doc_sync/cli.py`, `tests/test_api_doc_sync/test_cli.py` | T02-T12 | Runs config→lifecycle→fetch→extract→render→drift→report-input generation; returns stage-specific exits; cleans temp/process resources; no committed JSON artifact | FR-1, FR-5, FR-6, FR-21 to FR-24, NFR reliability; DR-05, DR-06, DR-13 |
-| T14 | P0 | Implement read-only build GitHub Actions job | `.github/workflows/api-doc-sync.yml`, `tests/workflows/test_api_doc_sync_workflow.py` if kept as a unit-level workflow assertion | T13 | Uses `pull_request`, approved path filters, `windows-latest`, read-only build permissions, invokes completed CLI, and never commits/pushes docs | FR-4, FR-5, FR-21, FR-26, NFR CI; DR-04 |
-| T15 | P0 | Implement conditional reporting job/stage | `.github/workflows/api-doc-sync.yml`, reporting helper under `src/api_doc_sync/github_report.py`, workflow tests | T12, T13 | Receives sanitized summary/diff only; uploads patch for 5 days; creates/updates hidden-marker comment only when permitted; fails PR check on drift; fork fallback retains check/artifact | FR-22, FR-23, FR-24, FR-25, FR-26; DR-04, DR-09 |
+| T14 | P0 | Implement read-only build GitHub Actions job | `.github/workflows/api-doc-sync.yml`, workflow tests | T13 | Uses `pull_request`, approved path filters, `windows-latest`, protected default-branch engine, PR-base baseline, read-only permissions, and never commits/pushes docs | FR-4, FR-5, FR-21, FR-26, NFR CI; DR-04 |
+| T15 | P0 | Implement protected workflow-run reporter | `.github/workflows/api-doc-sync-report.yml`, reporting helper under `src/api_doc_sync/github_report.py`, workflow tests | T12, T13, T14 | Runs from default branch after build completion; validates bounded summary artifact; never checks out or executes PR code; emits one summary-only comment with links; no write permission is granted to the PR build | FR-22, FR-23, FR-24, FR-25, FR-26; DR-04, DR-09 |
 | T16 | P0 | Create isolated mock application integration fixture | `tests/integration/mock_app.py`, `tests/integration/test_api_doc_sync_e2e.py`, `tests/integration/config/**` | T13; fixture work may begin during T05-T12 | Starts/stops only inside integration tests, exposes health/OpenAPI JSON/YAML loopback endpoints, supports auth-failure/readiness-failure/malformed/oversized fixture modes, and cleans process-tree/temp resources | FR-6, FR-7, FR-8, FR-10, FR-12, FR-16, NFR reliability; DR-05, DR-07 |
 | T17 | P0 | Run end-to-end workflow integration | Workflow and integration suite, fixtures under `tests/fixtures/openapi/**` and `tests/fixtures/{baseline,candidate}/` | T14, T15, T16 | Mock app starts, CLI fetches and generates, unchanged case passes, changed case drifts/fails, missing baseline fails, patch is uploaded, comment behavior follows permissions | FR-4, FR-5, FR-6, FR-19 to FR-25, Acceptance Criteria 1-11; DR-04, DR-08, DR-09 |
 | T18 | P1 | Update project usage and verification documentation | `README.md`, `docs/verification.md`; add `docs/api-sync-usage.md` only if this is a distinct usage guide | T16, T17 | Documents config, auth secret mapping, fork behavior, Windows runner, startup/fetch limits, artifact/comment fallback, and existing package preservation; no requirement changes | FR-1, FR-10, FR-11, FR-22 to FR-26; DR-12, DR-13 |
@@ -110,7 +111,7 @@ T03 ------------------> T08 OpenAPI extract
                           |
           +---------------+---------------+
           v                               v
-         T14 Build workflow          T15 Reporting workflow
+         T14 Read-only PR workflow  T15 Protected reporter
           |                               |
           +---------------+---------------+
                           v
@@ -165,7 +166,7 @@ Mandatory cases:
 - external `$ref` performs no network request;
 - cycle/deep `$ref` terminates safely;
 - fork build jobs receive no write permission or repository secret;
-- reporting jobs receive only sanitized summary/diff metadata;
+- the protected reporter validates bounded report data and never executes it;
 - temp files are cleaned after success and exceptions.
 
 ### 5.3 Mock application integration fixture

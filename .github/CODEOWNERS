@@ -1,0 +1,5 @@
+# Protect API documentation sync security controls
+/.github/workflows/api-doc-sync.yml @jegatheshsakthivelarunachalam
+/.github/workflows/api-doc-sync-report.yml @jegatheshsakthivelarunachalam
+/.github/doc-sync.yml @jegatheshsakthivelarunachalam
+/src/api_doc_sync/ @jegatheshsakthivelarunachalam
