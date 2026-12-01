@@ -53,9 +53,14 @@ jobs:
             if (fs.existsSync(reportPath)) {
               try {
                 const stat = fs.statSync(reportPath);
+
                 if (stat.size <= 10 * 1024 * 1024) {
                   const parsed = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+
                   const expectedKeys = [
+                    "baseline_has_drift",
+                    "candidate_has_drift",
+                    "candidate_missing",
                     "changes",
                     "changed_facts",
                     "has_drift",
@@ -65,25 +70,35 @@ jobs:
                     "path_count",
                     "schema_count"
                   ];
+
                   const actualKeys = Object.keys(parsed).sort();
                   const allowedKeys = [...expectedKeys].sort();
+
                   const isObject =
                     parsed !== null &&
                     typeof parsed === "object" &&
                     !Array.isArray(parsed);
+
                   const validStrings = (items, maxItems, maxLength) =>
                     Array.isArray(items) &&
                     items.length <= maxItems &&
                     items.every(
                       item => typeof item === "string" && item.length <= maxLength
                     );
+
                   const validCount = (value, max) =>
-                    Number.isSafeInteger(value) && value >= 0 && value <= max;
+                    Number.isSafeInteger(value) &&
+                    value >= 0 &&
+                    value <= max;
 
                   if (
                     isObject &&
                     JSON.stringify(actualKeys) === JSON.stringify(allowedKeys) &&
+                    typeof parsed.baseline_has_drift === "boolean" &&
+                    typeof parsed.candidate_has_drift === "boolean" &&
+                    typeof parsed.candidate_missing === "boolean" &&
                     typeof parsed.has_drift === "boolean" &&
+                    parsed.has_drift === parsed.candidate_has_drift &&
                     typeof parsed.missing_baseline === "boolean" &&
                     validStrings(parsed.changed_facts, 16, 128) &&
                     validStrings(parsed.missing_facts, 100000, 2048) &&
@@ -95,7 +110,9 @@ jobs:
                     typeof parsed.patch_path === "string" &&
                     parsed.patch_path.length <= 4096 &&
                     !(parsed.has_drift && run.conclusion === "success") &&
-                    !(parsed.missing_baseline && run.conclusion === "success")
+                    !(parsed.candidate_missing && run.conclusion === "success") &&
+                    !(parsed.missing_baseline && run.conclusion === "success") &&
+                    !(parsed.missing_facts.length > 0 && run.conclusion === "success")
                   ) {
                     report = parsed;
                     reportInvalid = false;
@@ -108,33 +125,43 @@ jobs:
 
             const runId = run.id;
             let artifactUrl = null;
+
             const artifacts = await github.rest.actions.listWorkflowRunArtifacts({
               owner,
               repo,
               run_id: runId,
               per_page: 100
             });
+
             const artifact = artifacts.data.artifacts.find(
               item => item.name === "api-doc-sync-report" && !item.expired
             );
+
             if (artifact) {
               artifactUrl =
                 `${context.serverUrl}/${owner}/${repo}/actions/runs/${runId}/artifacts/${artifact.id}`;
             }
 
             const marker = "<!-- api-doc-sync-drift -->";
+
             const statusTitle = reportInvalid
               ? "## API documentation report unavailable or invalid"
               : report.missing_baseline
               ? "## API documentation baseline missing"
+              : report.candidate_missing
+              ? "## PR API documentation missing"
               : report.has_drift
-              ? "## API documentation drift detected"
+              ? "## PR API documentation drift detected"
+              : report.missing_facts.length > 0
+              ? "## PR API documentation is incomplete"
               : run.conclusion === "success"
-              ? "## API documentation is up to date"
+              ? "## PR API documentation is up to date"
               : "## API documentation check failed";
+
             const body = [
               marker,
               statusTitle,
+              `- Trusted baseline drift: ${report ? (report.baseline_has_drift ? "Yes" : "No") : "Unknown"}`,
               `- Changed fact groups: ${report ? report.changed_facts.length : 0}`,
               `- Paths: ${report ? report.path_count : 0}`,
               `- Schemas: ${report ? report.schema_count : 0}`,
@@ -150,6 +177,7 @@ jobs:
               github.rest.issues.listComments,
               { owner, repo, issue_number: pullRequest.number, per_page: 100 }
             );
+
             const existing = comments.find(
               comment =>
                 comment.user &&
@@ -157,6 +185,7 @@ jobs:
                 comment.body &&
                 comment.body.includes(marker)
             );
+
             const bodyText = body.join("\n");
 
             if (existing) {
