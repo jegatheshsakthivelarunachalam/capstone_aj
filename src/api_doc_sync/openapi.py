@@ -374,18 +374,29 @@ class LocalRefResolver:
 
         resolved: dict[str, Any] = {}
         for key, value in schema.items():
-            if key in {"properties", "items", "allOf", "oneOf", "anyOf"}:
+            if key == "properties":
                 if isinstance(value, dict):
-                    nested_items: dict[str, Any] = {}
-                    for nested_key, nested_value in value.items():
-                        nested_items[str(nested_key)] = self.resolve_schema(
-                            nested_value,
+                    resolved[str(key)] = {
+                        str(property_name): self.resolve_schema(
+                            property_schema,
                             spec,
                             depth,
                             visited,
                         )
-                    resolved[str(key)] = nested_items
-                elif isinstance(value, list):
+                        for property_name, property_schema in value.items()
+                    }
+                else:
+                    resolved[str(key)] = value
+
+            elif key == "items":
+                resolved[str(key)] = (
+                    self.resolve_schema(value, spec, depth, visited)
+                    if isinstance(value, dict)
+                    else value
+                )
+
+            elif key in {"allOf", "oneOf", "anyOf"}:
+                if isinstance(value, list):
                     resolved[str(key)] = [
                         self.resolve_schema(item, spec, depth, visited)
                         if isinstance(item, dict)
@@ -394,6 +405,7 @@ class LocalRefResolver:
                     ]
                 else:
                     resolved[str(key)] = value
+
             else:
                 resolved[str(key)] = value
         if not resolved:

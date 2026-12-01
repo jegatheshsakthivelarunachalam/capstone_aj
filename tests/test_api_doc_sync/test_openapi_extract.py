@@ -1,3 +1,4 @@
+
 import unittest
 
 from src.api_doc_sync.errors import ParseError
@@ -70,6 +71,60 @@ class OpenAPIExtractionTests(unittest.TestCase):
                 }
             },
         }
+
+    def test_resolves_array_items_schema_reference(self):
+        spec = {
+            "openapi": "3.1.0",
+            "paths": {
+                "/patients": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "Patient list",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/components/schemas/Patient"
+                                            },
+                                        }
+                                    }
+                                },
+                            }
+                        }
+                    }
+                }
+            },
+            "components": {
+                "schemas": {
+                    "Patient": {
+                        "type": "object",
+                        "properties": {
+                            "patient_id": {"type": "integer"},
+                            "first_name": {"type": "string"},
+                            "email": {"type": "string"},
+                            "phone": {"type": "string"},
+                        },
+                    }
+                }
+            },
+        }
+
+        model = extract_openapi_model(spec)
+        schema = model.operations[0].responses[0].schemas[0].schema
+
+        self.assertEqual(schema["type"], "array")
+        self.assertEqual(schema["items"]["type"], "object")
+        self.assertEqual(
+            schema["items"]["properties"]["patient_id"]["type"],
+            "integer",
+        )
+        self.assertEqual(
+            schema["items"]["properties"]["first_name"]["type"],
+            "string",
+        )
+        self.assertEqual(model.missing_facts, ())
 
     def test_extracts_approved_fields(self):
         model = extract_openapi_model(self.sample_spec())
