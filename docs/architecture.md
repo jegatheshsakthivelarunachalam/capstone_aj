@@ -28,7 +28,7 @@ authentication abstractions.
 
 ```mermaid
 flowchart LR
-    PR[Pull Request] --> WF[GitHub Actions Pull Request Workflow]
+    PR[Pull Request] --> WF[Read-only Pull Request Workflow]
 
     subgraph ReadOnlyBuild[Read-only Build Job]
         WF --> CFG[Configuration Loader]
@@ -46,9 +46,10 @@ flowchart LR
     end
 
     DRIFT --> DIFF[Sanitized Unified Diff and Summary]
-    DIFF --> ART[GitHub Artifact]
-    DIFF -. sanitized summary only .-> REPORT[Conditional Reporting Job]
-    REPORT --> COMMENT[Conditional PR Comment]
+    DIFF --> ART[Five-day GitHub Artifact]
+    WF -->|workflow_run completed| REPORT[Protected Default-Branch Reporter]
+    ART -->|validated summary data| REPORT
+    REPORT --> COMMENT[Summary-only PR Comment]
     DIFF --> CHECK[PR Check Result]
 ```
 
@@ -71,14 +72,22 @@ The workflow uses the `pull_request` event, never `pull_request_target`.
 - If authentication is required but secrets are unavailable, the workflow
   fails clearly; it does not run a guessed token flow.
 
-The PR build job is read-only at the repository boundary. It should set
-`contents: read` and not use elevated write permissions. Application startup
-must be treated as execution of untrusted pull-request code.
+The PR build job is read-only at the repository boundary. It sets
+`contents: read`, checks out the sync engine from the protected default branch,
+the baseline from the PR base commit, and the application from the PR head. It
+does not persist checkout credentials or grant PR-write permissions.
+Application startup must be treated as execution of untrusted pull-request
+code.
 
-Reporting is isolated in a separate job or final reporting stage. The reporting
-stage receives only a sanitized summary and artifact path. It does not receive
-repository secrets, OIDC credentials, the raw OpenAPI document, authorization
-headers, or the PR-controlled startup process environment.
+Commenting is isolated in `api-doc-sync-report.yml`, a `workflow_run` workflow
+loaded from the protected default branch. It does not check out or execute PR
+code. It downloads only the named report artifact, enforces a size limit and a
+strict schema, and uses only bounded status/count fields and GitHub-generated
+links. The artifact remains untrusted data; no report values are executed or
+rendered as API identifiers. Repository branch protection must require the
+read-only API Documentation Sync check and require review for changes to
+`.github/workflows/api-doc-sync.yml`, because the PR workflow can be modified
+by the PR author and the reporter is informational.
 
 ### 4.2 Secrets
 
@@ -93,22 +102,25 @@ headers, or the PR-controlled startup process environment.
 
 ### 4.3 PR reporting
 
-PR comments require `pull-requests: write`. This permission is not guaranteed
-for fork pull requests.
+PR comments require `issues: write` and `pull-requests: write`. These
+permissions are held only by the protected `workflow_run` reporter, not by the
+PR build.
 
-The workflow must therefore:
+The reporter must therefore:
 
-- attempt PR reporting only when comment permissions are available;
-- skip or return a generic reporting limitation if commenting is denied;
-- always retain the failing check and patch artifact when artifact upload is
+- validate a bounded report artifact and fail visibly if it is missing or
+  invalid;
+- show a failure when the originating workflow failed and never alter its
+  required check result;
+- retain the failing check and patch artifact when artifact upload is
   available;
 - include only path/schema/missing-fact counts and workflow/artifact links in
   comments;
-- never include endpoint payloads, raw specs, authorization values, or startup
-  command output in comments.
+- never include endpoint identifiers, raw specs, authorization values, or
+  startup command output in comments.
 
-A Reporting may receive only the sanitized summary and artifact URL. It must not
-receive repository secrets or raw OpenAPI response content.
+The reporter must not receive repository secrets, raw OpenAPI response content,
+or a PR-controlled startup process environment.
 
 ## 5. Component design
 
@@ -124,17 +136,20 @@ The workflow is activated for pull requests matching the approved path filters:
 - `package.json`
 - `pom.xml`
 - `requirements.txt`
+- `.github/workflows/api-doc-sync.yml`
+- `.github/workflows/api-doc-sync-report.yml`
 
 Responsibilities:
 
-- check out the pull-request branch;
+- check out the protected default-branch sync engine, PR base documentation,
+  and PR application separately;
 - configure read-only build permissions;
 - load non-secret configuration and environment overrides;
 - start the application;
 - run the Python pipeline;
-- upload a unified diff for 5 days;
 - fail on drift;
-- conditionally add or update one summary-only PR comment.
+- upload the bounded report/patch artifact for 5 days for the protected
+  reporter.
 
 The workflow never commits or pushes `docs/api.md`.
 
@@ -240,6 +255,7 @@ The extractor returns:
 
 - path;
 - HTTP method;
+- top-level and operation tags;
 - parameters;
 - headers;
 - request body;
@@ -264,7 +280,7 @@ The resolver:
 ### 5.7 Canonical JSON fact model
 
 The canonical model is an internal Python dataclass/dictionary. It represents
-supported facts and missing-fact counts. It is used for:
+supported facts and explicit expected/invalid/unresolved missing facts. It is used for:
 
 - deterministic Markdown generation;
 - semantic drift comparison;
@@ -338,17 +354,20 @@ canonical fact representation.
 
 ### 5.10 GitHub reporting
 
-The reporting component:
+The protected workflow-run reporting component:
 
 - creates or updates one bot comment when permission is available;
 - uses a stable hidden marker to identify its existing comment;
-- includes only summary counts, missing-fact counts, and links;
-- uploads a unified-diff artifact for 5 days;
-- returns a failing check result on drift;
+- includes only status, changed-fact group counts, path/schema/missing-fact
+  counts, and links;
+- validates the downloaded summary artifact's size, fields, and count ranges;
+- does not check out or execute pull-request files or artifact content;
+- links to the unified-diff artifact retained for 5 days;
+- reports the originating workflow result without changing its check status;
 - does not commit or push Markdown.
 
-For fork PRs, if commenting is unavailable, the workflow skips commenting and
-retains the failing check plus patch artifact.
+If the GitHub comment API is unavailable, the reporter fails visibly. The
+original read-only workflow result and artifact remain available.
 
 ## 6. Technology selection
 
@@ -360,7 +379,7 @@ retains the failing check plus patch artifact.
 | `jsonschema` | Structural validation | Avoids bespoke OpenAPI root validation |
 | `requests` | HTTP fetch and retry/timeout handling | Simple, mature HTTP API |
 | `unittest` | Unit and security tests | Repository convention |
-| GitHub Actions | PR trigger, runner, artifact, checks, conditional comments | Approved CI/CD platform |
+| GitHub Actions | PR trigger, runner, artifact, checks, protected summary reporter | Approved CI/CD platform |
 
 `jsonschema`, `PyYAML`, and `requests` are implementation dependencies. They
 do not introduce a database or external service.
@@ -408,12 +427,13 @@ but that workflow does not establish the API synchronization runner.
 sequenceDiagram
     actor Developer
     participant PR as Pull Request
-    participant GHA as GitHub Actions
+    participant GHA as Read-only PR Workflow
     participant App as Local Application
     participant Fetch as OpenAPI Fetcher
     participant Core as Python Pipeline
     participant Base as docs/api.md
     participant GitHub as PR APIs
+    participant Reporter as Protected workflow_run Reporter
 
     Developer->>PR: Push or update PR
     PR->>GHA: Trigger matching changed-file workflow
@@ -432,11 +452,16 @@ sequenceDiagram
         Core->>Core: Compare canonical facts
         alt Drift
             Core->>GHA: Return summary and unified diff
-            GHA->>GitHub: Upload patch artifact for 5 days
+            GHA->>GitHub: Upload report and patch for 5 days
             GHA->>GitHub: Fail PR check
-            GHA-->>GitHub: Comment if write permission is available
+            GHA->>Reporter: workflow_run completed
+            Reporter->>Reporter: Validate size-limited summary artifact
+            Reporter-->>GitHub: Update summary-only PR comment
         else No drift
             GHA->>GitHub: Pass PR check
+            GHA->>Reporter: workflow_run completed
+            Reporter->>Reporter: Validate size-limited summary artifact
+            Reporter-->>GitHub: Update summary-only PR comment
         end
     else Startup or readiness failure
         GHA->>GitHub: Fail PR check with generic error
@@ -509,7 +534,7 @@ authorization headers, and credential values are not included.
 - `Not Found`;
 - Markdown generation and escaping;
 - 10 MB, 500-path, 500-schema, 5 MB, and 50,000-line limits;
-- semantic drift;
+- semantic drift and missing-fact counts;
 - unified diff and summary counts;
 - secret redaction.
 
@@ -518,13 +543,14 @@ authorization headers, and credential values are not included.
 The workflow smoke test verifies:
 
 - matching PR path filters;
+- read-only PR permissions and protected workflow-run reporter permissions;
 - read-only build permissions;
 - no secret exposure to fork PR code;
 - Windows runner selection;
 - startup and cleanup;
 - unauthenticated local OpenAPI fetch;
 - drift pass/fail;
-- conditional comment behavior;
+- protected reporter summary comment behavior;
 - patch artifact upload.
 
 ### 11.3 Mandatory security tests
@@ -567,7 +593,7 @@ Integration and semantic-drift tests are optional unless separately approved.
 | FR-23 | GitHub reporting | Workflow and artifact links |
 | FR-24 | Drift reporter | Unified-diff patch |
 | FR-25 | Artifact upload | 5-day retention |
-| FR-26 | GitHub workflow permissions | Read-only build and conditional reporting |
+| FR-26 | GitHub workflow permissions | Read-only build and protected summary reporting |
 
 ## 14. Numeric limit verification
 

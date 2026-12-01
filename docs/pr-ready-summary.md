@@ -4,14 +4,16 @@
 
 Implements an automated API Documentation Sync pipeline that starts a configured application, retrieves its live OpenAPI specification, generates Markdown documentation, and detects semantic drift against the committed baseline.
 
-The implementation preserves the existing Technical Profile Generator and provides detailed pull-request drift reporting.
+The implementation preserves the existing Technical Profile Generator and
+provides summary-only pull-request drift reporting.
 
 ## Changes Made
 
 - Added API synchronization CLI, application lifecycle management, configuration, authentication, and OpenAPI extraction.
 - Added Markdown generation and semantic comparison of paths, operations, schemas, and schema fields.
 - Added sanitized JSON reports and unified-diff patch generation.
-- Added GitHub Actions pull-request build and reporting jobs.
+- Added a read-only GitHub Actions pull-request build and a protected
+  `workflow_run` summary reporter with report validation.
 - Added mock application integration and security tests.
 - Added Copilot instructions, agents, prompts, and skills for both projects.
 - Updated project documentation and verification evidence.
@@ -24,7 +26,7 @@ Full local test suite:
 python -m unittest discover -s tests -v
 ```
 
-Recorded result: **150 tests passed.**
+Recorded result: **162 tests passed.**
 
 Additional recorded checks:
 
@@ -37,15 +39,20 @@ Additional recorded checks:
 [PR #4 â€” Demo: Detect API documentation drift](https://github.com/jegatheshsakthivelarunachalam/capstone_aj/pull/4)
 
 - Documentation build failed as expected because the demonstration introduces intentional API drift.
-- Drift reporting job succeeded.
-- Detailed PR comment identified `GET /patients` and the added `Patient` schema fields.
+- The historical drift reporting job succeeded and posted detailed findings
+  before the summary-only remediation.
+- The new protected reporter has not had a hosted run in this remediation.
 
 **PR #4 is a demonstration PR. Do not merge it as-is**, because it intentionally introduces drift.
 
 ## Known Limitations
 
-- The PR-visible workflow is not a fully trusted security boundary. A PR author can modify workflow steps. A protected default-branch workflow or equivalent protected reusable workflow is needed for stronger enforcement.
-- Fork pull requests cannot access repository secrets and may not permit PR comments.
+- The read-only PR build workflow can still be modified by a PR author; its
+  summary artifact is untrusted. Require the API sync check and maintainer
+  review for changes to that workflow. The protected reporter does not
+  independently recompute API facts.
+- Fork pull requests cannot access repository secrets. Comment delivery also
+  depends on repository permission settings.
 - Generated documentation is not automatically committed or pushed.
 - Python 3.10 was not available for local testing; consult hosted CI evidence for that version.
 

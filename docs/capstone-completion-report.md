@@ -77,10 +77,13 @@ The primary API Documentation Sync workflow follows these stages:
 6. Load the committed documentation baseline.
 7. Compare semantic API facts.
 8. Generate a detailed JSON report and unified-diff patch.
-9. Publish available findings through GitHub Actions.
+9. Upload the report and patch from the read-only PR build, then publish
+   status/counts through the protected workflow-run reporter.
 10. Fail the documentation check when drift is detected.
 
-The workflow separates the read-only build job from the reporting job and does not automatically commit or push generated documentation.
+The read-only PR workflow and protected `workflow_run` reporter are separate.
+The reporter validates the bounded summary artifact, does not execute PR code,
+and does not automatically commit or push generated documentation.
 
 ## 6. Technology Stack
 
@@ -147,18 +150,18 @@ The complete test suite was recorded as passing:
 python -m unittest discover -s tests -v
 ```
 
-**Recorded result: 150 tests passed.**
+**Recorded result: 162 tests passed.**
 
 Additional recorded verification:
 
 | Verification | Result |
 |---|---|
 | Python compilation | Passed |
-| Workflow and configuration YAML validation | Passed |
+| Both Actions workflows and sync configuration YAML validation | Passed |
 | Git diff whitespace validation | Passed |
 | Local drift detection scenario | Passed |
 | Local clean-baseline scenario | Passed |
-| Hosted drift reporting job | Passed |
+| Hosted drift reporting job (before remediation) | Passed |
 
 The drift scenario returned exit code `1`, as expected when semantic drift was detected.
 
@@ -182,11 +185,14 @@ The mock application introduces:
 
 The workflow detects these additions and reports the affected paths, operations, schemas, and fields.
 
-Recorded hosted behavior:
+Recorded historical hosted behavior before the summary-only remediation:
 
 - Generate and check API documentation job: failed as expected because drift was introduced.
 - Report API documentation drift job: succeeded.
 - Detailed pull-request comment: successfully displayed the detected changes.
+
+The protected summary-only reporter was added after this hosted run. Its
+hosted execution is **NOT VERIFIED** in the remediation.
 
 **Important:** PR #4 is an intentional demonstration and must not be merged as-is because it contains deliberate documentation drift.
 
@@ -202,15 +208,17 @@ The implementation includes the following security measures:
 - Build permissions are read-only.
 - Generated documentation is not automatically committed or pushed.
 
-### Unresolved workflow trust limitation
+### Remaining workflow trust boundary
 
-The current GitHub Actions workflow is PR-visible. A pull-request author can modify workflow steps or reporting behavior.
+The PR build remains PR-modifiable even though it runs read-only and uses the
+protected default-branch sync engine. Its report artifact is untrusted. The
+separate default-branch `workflow_run` reporter does not check out or execute PR
+code, validates the report size/schema, and publishes only summary counts and
+status. It does not independently recompute API facts.
 
-Checking out trusted base-revision implementation code does not make a PR-modifiable workflow definition trusted.
-
-A protected default-branch workflow or equivalent protected reusable workflow is required before treating the check as a fully trusted security enforcement boundary.
-
-This limitation remains an open consideration.
+Require the API Documentation Sync check and maintainer review for changes to
+the PR build workflow before relying on its result. The new reporter's hosted
+execution was **NOT VERIFIED** during remediation.
 
 ## 11. Project Deliverables
 
@@ -233,11 +241,13 @@ The capstone demonstrates an automated approach to detecting API documentation d
 
 It combines OpenAPI processing, semantic comparison, Markdown generation, test automation, GitHub Actions reporting, and security-aware implementation practices.
 
-The practical pull-request demonstration confirms that the system can identify intentional API changes and present detailed findings to reviewers.
+The historical pull-request demonstration confirms that the system identified
+intentional API changes. The current comment format is summary-only.
 
 The project also demonstrates structured use of GitHub Copilot SDLC assets while preserving the existing Technical Profile Generator.
 
-The remaining workflow trust-boundary limitation is documented and should be addressed before relying on the workflow as a fully trusted production enforcement mechanism.
+The remaining trust boundary is documented and requires repository branch
+protection and review policy before production enforcement.
 
 ## 13. Repository Reference
 

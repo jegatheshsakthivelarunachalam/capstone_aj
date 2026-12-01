@@ -1,3 +1,4 @@
+
 """Configuration loading and validation for API documentation sync."""
 
 from __future__ import annotations

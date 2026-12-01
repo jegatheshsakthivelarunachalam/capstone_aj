@@ -1,36 +1,11 @@
-
 # Project Instructions
 
-## Project Purpose
+## Purpose
 
-This repository contains two independent Python projects:
-
-1. **API Documentation Sync** (`src/api_doc_sync/`): Starts a configured
-   application, retrieves its live OpenAPI specification, generates Markdown
-   API documentation, and detects semantic drift against the committed
-   documentation baseline.
-2. **Technical Profile Generator** (`src/doc_sync_capstone/`): Reads public
-   GitHub repository information and generates a local Markdown Technical
-   Profile.
-
-API Documentation Sync is the primary capstone project.
-
-Preserve the existing Technical Profile functionality when modifying
-API Documentation Sync.
-
-## Source of Truth
-
-Before implementation, review the applicable documents:
-
-- `docs/requirements.md`
-- `docs/architecture.md`
-- `docs/design-review.md`
-- `docs/impl-plan.md`
-- `docs/code-review.md`
-- `docs/verification.md`
-
-Do not silently change approved requirements or protected planning decisions.
-Ask for human approval when a change affects approved scope or architecture.
+This project generates a local Markdown draft of a **Technical Profile** by
+reading a public GitHub repository. Use repository metadata and available files
+such as `package.json`, `requirements.txt`, `pom.xml`, and `README.md` as
+evidence. Do not publish to Confluence.
 
 ## API Documentation Sync Rules
 
@@ -65,25 +40,9 @@ Ask for human approval when a change affects approved scope or architecture.
 - Render missing facts as `Not Found`.
 - Do not add Confluence publishing without approved requirements.
 
-## Development and Testing
+## Development
 
-- Follow existing package and code conventions.
-- Add focused tests for new behavior and relevant failure/security cases.
-- Preserve compatibility with both project packages.
-- Run focused tests first and the complete suite when practical.
-
-Standard full-suite command:
-
-`python -m unittest discover -s tests -v`
-
-Also run compilation, YAML validation, and `git diff --check` when relevant.
-
-Record only checks that were actually executed. Never invent test results,
-CI results, review approvals, or PR status.
-
-## Human Approval
-
-The human reviewer approves requirements, design decisions, implementation
-scope, and changes to protected files.
-
-Do not commit, push, or merge without explicit human approval.
+- Keep code simple and consistent with existing project patterns.
+- Add tests for every function.
+- Save all planning documents inside `/docs`.
+- Run tests with `python -m unittest discover -s tests -v`.

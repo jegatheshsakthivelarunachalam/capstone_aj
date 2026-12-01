@@ -1,3 +1,4 @@
+
 """CLI orchestration for pull-request API documentation synchronization."""
 
 from __future__ import annotations
@@ -9,9 +10,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .config import DocSyncConfig, load_config
-from .drift import detect_drift, load_baseline
-from .errors import ApiDocSyncError, ArtifactError, DriftError, GenerationError
+from .config import load_config
+from .drift import detect_drift
+from .errors import ApiDocSyncError, ArtifactError
 from .github_report import (
     build_github_report,
     build_unified_diff,
@@ -20,7 +21,11 @@ from .github_report import (
 )
 from .lifecycle import ApplicationLifecycle
 from .markdown import render_markdown
-from .openapi import retrieve_openapi
+from .openapi import (
+    extract_openapi_model,
+    parse_openapi_document,
+    retrieve_openapi,
+)
 
 
 class CliResult:
@@ -41,39 +46,97 @@ def run(
     config_path: str = ".github/doc-sync.yml",
     app_root: str | os.PathLike[str] | None = None,
     baseline_root: str | os.PathLike[str] | None = None,
+    openapi_file: str | os.PathLike[str] | None = None,
 ) -> CliResult:
     config = load_config(config_path)
-    lifecycle = ApplicationLifecycle(
-        config,
-        working_directory=app_root,
-    )
 
     with tempfile.TemporaryDirectory(prefix="api-doc-sync-") as temp_dir:
         temp = Path(temp_dir)
-        try:
-            lifecycle.start_and_wait()
-            model = retrieve_openapi(
-                config,
-                environ=os.environ,
-            )
-            candidate = render_markdown(model)
-        finally:
-            lifecycle.stop()
 
+        if openapi_file is not None:
+            # Analyze the previously fetched and validated OpenAPI artifact.
+            try:
+                openapi_content = Path(openapi_file).read_bytes()
+            except OSError:
+                raise ArtifactError(
+                    "OpenAPI artifact could not be read."
+                ) from None
+
+            model = extract_openapi_model(
+                parse_openapi_document(openapi_content)
+            )
+        else:
+            # Local execution: start the application and fetch its live API.
+            lifecycle = ApplicationLifecycle(
+                config,
+                working_directory=app_root,
+            )
+
+            try:
+                lifecycle.start_and_wait()
+                model = retrieve_openapi(
+                    config,
+                    environ=os.environ,
+                )
+            finally:
+                lifecycle.stop()
+
+        candidate = render_markdown(model)
+
+        # The trusted baseline comes from the PR base checkout.
         resolved_baseline_root = (
-            Path(baseline_root) if baseline_root is not None
-            else (Path(app_root) if app_root is not None else Path("."))
+            Path(baseline_root)
+            if baseline_root is not None
+            else (
+                Path(app_root)
+                if app_root is not None
+                else Path(".")
+            )
         )
         baseline_path = resolved_baseline_root / config.output_path
+
+        # The candidate documentation comes from the PR head checkout.
+        resolved_candidate_root = (
+            Path(app_root) if app_root is not None else Path(".")
+        )
+        candidate_path = resolved_candidate_root / config.output_path
+
         baseline_markdown: str | None = None
+        candidate_docs_markdown: str | None = None
+
         if baseline_path.exists():
             try:
-                baseline_markdown = baseline_path.read_text(encoding="utf-8")
+                baseline_markdown = baseline_path.read_text(
+                    encoding="utf-8"
+                )
             except OSError:
-                raise ArtifactError("Committed docs/api.md baseline could not be read.")
-            drift = detect_drift(baseline_markdown, model)
-        else:
-            drift = None
+                raise ArtifactError(
+                    "Committed docs/api.md baseline could not be read."
+                ) from None
+
+        if candidate_path.exists():
+            try:
+                candidate_docs_markdown = candidate_path.read_text(
+                    encoding="utf-8"
+                )
+            except OSError:
+                raise ArtifactError(
+                    "Pull-request API documentation could not be read."
+                ) from None
+
+        # Compare the trusted base documentation with the live API.
+        baseline_drift = (
+            detect_drift(baseline_markdown, model)
+            if baseline_markdown is not None
+            else None
+        )
+
+        # Independently validate the documentation committed in the PR.
+        candidate_drift = (
+            detect_drift(candidate_docs_markdown, model)
+            if candidate_docs_markdown is not None
+            else None
+        )
 
         patch_path = temp / "docs-api.patch"
 
@@ -81,34 +144,68 @@ def run(
             write_patch_text(str(patch_path), candidate)
         else:
             github_report = build_github_report(
-                drift,
+                baseline_drift,
                 baseline_markdown,
                 candidate,
             )
-            write_patch_text(str(patch_path), github_report.patch_text)
+            write_patch_text(
+                str(patch_path),
+                github_report.patch_text,
+            )
+
+        candidate_missing = candidate_docs_markdown is None
+        missing_baseline = baseline_markdown is None
+
+        candidate_has_drift = bool(
+            candidate_drift and candidate_drift.has_drift
+        )
+
+        missing_facts = (
+            list(candidate_drift.missing_facts)
+            if candidate_drift is not None
+            else list(model.missing_facts)
+        )
 
         report = {
-            "has_drift": bool(drift and drift.has_drift),
-            "missing_baseline": baseline_markdown is None,
-            "changed_facts": list(drift.changed_facts) if drift else [],
-            "missing_facts": list(drift.missing_facts) if drift else [],
-            "changes": getattr(drift, "changes", {}) if drift else {},
+            # PR pass/fail is based on the PR candidate documentation.
+            "has_drift": candidate_has_drift,
+            "candidate_has_drift": candidate_has_drift,
+            "candidate_missing": candidate_missing,
+
+            # Trusted baseline drift remains visible for reporting.
+            "baseline_has_drift": bool(
+                baseline_drift and baseline_drift.has_drift
+            ),
+            "missing_baseline": missing_baseline,
+
+            "changed_facts": (
+                list(candidate_drift.changed_facts)
+                if candidate_drift
+                else []
+            ),
+            "missing_facts": missing_facts,
+            "changes": (
+                getattr(candidate_drift, "changes", {})
+                if candidate_drift
+                else {}
+            ),
             "path_count": (
-                drift.path_count
-                if drift
+                candidate_drift.path_count
+                if candidate_drift
                 else len(model.to_dict()["paths"])
             ),
             "schema_count": (
-                drift.schema_count
-                if drift
+                candidate_drift.schema_count
+                if candidate_drift
                 else len(model.to_dict()["schemas"])
             ),
             "patch_path": str(patch_path),
         }
 
-        if baseline_markdown is None:
+        # An outdated trusted baseline alone does not fail the PR.
+        if missing_baseline or candidate_missing:
             exit_code = 1
-        elif drift.has_drift:
+        elif candidate_has_drift or missing_facts:
             exit_code = 1
         else:
             exit_code = 0
@@ -143,20 +240,37 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--app-root",
         default=None,
-        help="Repository-relative application source root used for startup and baseline files.",
+        help=(
+            "Repository-relative application source root used for "
+            "startup and candidate documentation."
+        ),
     )
     parser.add_argument(
         "--baseline-root",
         default=None,
         help="Repository-relative trusted base checkout root used for docs/api.md.",
     )
+    parser.add_argument(
+        "--openapi-file",
+        default=None,
+        help=(
+            "Use a saved OpenAPI document instead of starting "
+            "the application."
+        ),
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
+
     try:
-        result = run(args.config, args.app_root, args.baseline_root)
+        result = run(
+            args.config,
+            args.app_root,
+            args.baseline_root,
+            args.openapi_file,
+        )
     except ApiDocSyncError as error:
         print(
             f"{error.code}: {error.message}",
@@ -164,7 +278,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     except Exception:
-        print("Unexpected API documentation synchronization failure.", file=sys.stderr)
+        print(
+            "Unexpected API documentation synchronization failure.",
+            file=sys.stderr,
+        )
         return 1
 
     if args.report:
@@ -172,23 +289,40 @@ def main(argv: list[str] | None = None) -> int:
             report_path = Path(args.report)
             write_report_json(str(report_path), result.report)
         except ArtifactError as error:
-            print(f"{error.code}: {error.message}", file=sys.stderr)
+            print(
+                f"{error.code}: {error.message}",
+                file=sys.stderr,
+            )
             return 1
 
     if args.patch:
         try:
             patch_path = Path(args.patch)
+
             if result.baseline_markdown is None:
-                write_patch_text(str(patch_path), result.candidate_markdown)
+                write_patch_text(
+                    str(patch_path),
+                    result.candidate_markdown,
+                )
             else:
                 diff = build_unified_diff(
                     result.baseline_markdown,
                     result.candidate_markdown,
                 )
-                write_patch_text(str(patch_path), diff.text)
+                write_patch_text(
+                    str(patch_path),
+                    diff.text,
+                )
         except ArtifactError as error:
-            print(f"{error.code}: {error.message}", file=sys.stderr)
+            print(
+                f"{error.code}: {error.message}",
+                file=sys.stderr,
+            )
             return 1
 
     print(json.dumps(result.report, sort_keys=True))
     return result.exit_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

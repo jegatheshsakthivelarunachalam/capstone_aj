@@ -10,7 +10,7 @@ python -m unittest discover -s tests -v
 
 Recorded result:
 
-**150 tests passed.**
+**162 tests passed.**
 
 The suite covers the API Documentation Sync implementation, Technical Profile functionality, configuration, OpenAPI processing, semantic drift detection, reporting, security controls, and integration behavior.
 
@@ -32,17 +32,18 @@ Command:
 git diff --check
 ```
 
-Recorded result: **Passed** in the previous implementation verification.
+Recorded result: **Passed** in this remediation.
 
 ## 4. YAML validation
 
 Command:
 
 ```powershell
-python -c "import yaml, pathlib; yaml.safe_load(pathlib.Path('.github/workflows/api-doc-sync.yml').read_text(encoding='utf-8')); yaml.safe_load(pathlib.Path('.github/doc-sync.yml').read_text(encoding='utf-8')); print('workflow/config YAML: valid')"
+python -c "import yaml, pathlib; files=['.github/workflows/api-doc-sync.yml','.github/workflows/api-doc-sync-report.yml','.github/doc-sync.yml']; [yaml.safe_load(pathlib.Path(f).read_text(encoding='utf-8')) for f in files]; print('YAML valid')"
 ```
 
-Recorded result: **Workflow and configuration YAML valid.**
+Recorded result: **Both Actions workflows and the sync configuration YAML
+valid.**
 
 ## 5. Local API documentation drift demonstration
 
@@ -67,13 +68,13 @@ The CLI returned exit code `1`, as expected when documentation drift is detected
 
 A separate clean-baseline scenario was also tested and returned exit code `0`.
 
-## 6. Hosted GitHub Actions demonstration
+## 6. Hosted GitHub Actions demonstration (before remediation)
 
 Pull request:
 
 [PR #4 â€” Demo: Detect API documentation drift](https://github.com/jegatheshsakthivelarunachalam/capstone_aj/pull/4)
 
-Recorded workflow behavior:
+Recorded historical workflow behavior:
 
 - **Generate and check API documentation:** Failed as expected because the demonstration intentionally introduces API documentation drift.
 - **Report API documentation drift:** Succeeded.
@@ -100,15 +101,52 @@ These assets provide structured guidance for the development lifecycle. Their pr
 
 ## 8. Known limitations and unresolved risks
 
-1. **Workflow trust boundary:** The current workflow is PR-visible. A pull-request author can modify workflow steps or reporting behavior. Checking out trusted base code does not make the workflow definition trusted. A protected default-branch workflow or equivalent protected reusable workflow is required for a fully trusted verification boundary.
-2. **Fork pull requests:** Repository secrets are not available to fork pull requests, and PR comments may not be permitted. The reporting workflow must handle these limitations.
+1. **Workflow trust boundary:** The PR build uses read-only permissions and
+   trusted default-branch engine code; write-capable reporting is isolated in a
+   default-branch `workflow_run` workflow. Its input artifact remains
+   untrusted. The reporter validates size/schema and only publishes bounded
+   status/counts, but it does not independently recompute API facts. Require
+   the API Documentation Sync check and maintainer review for changes to the
+   PR build workflow before relying on its result.
+2. **Fork pull requests:** Repository secrets are not available to fork pull
+   requests. Comment delivery still depends on repository permission settings.
 3. **No automatic documentation commits:** The system generates reports and patches but does not automatically commit or push generated documentation.
 4. **Python version coverage:** Python 3.10 was not available for local verification. Refer to the hosted test workflow for its version-specific result.
 
-## 9. Overall verification status
+## 9. Remediation follow-up
 
-The local test suite, compilation, YAML validation, and drift demonstration have recorded successful results.
+The approved remediation addressed request-body extraction, tags and declared
+OpenAPI ordering, summary-only comments, missing-fact counts, and workflow
+permissions/reporting isolation. It preserved compatibility with existing
+metadata that has no tag or missing-fact fields.
 
-The hosted PR demonstration confirms that intentional drift is detected and that the reporting job can publish detailed findings.
+Post-remediation checks actually executed:
 
-The workflow trust-boundary limitation remains unresolved and must be considered before using this workflow as a security-critical enforcement mechanism.
+| Check | Result |
+|---|---|
+| `python -m unittest discover -s tests -v` | **162 passed** |
+| `python -m unittest discover -s tests\integration -v` | **7 passed** |
+| `python -m compileall -q src tests` | **Passed** |
+| Parse both workflows and `.github/doc-sync.yml` with PyYAML | **Passed** |
+| `git diff --check` | **Passed** |
+| `git status -- docs/api.md src/doc_sync_capstone` | **No changes** |
+| Hosted execution of the new protected reporter | **NOT VERIFIED** |
+
+The committed API documentation baseline was not overwritten. No files under
+`src/doc_sync_capstone/` were changed. No commit, push, merge, or PR was
+created.
+
+## 10. Overall verification status
+
+The local remediation suite, integration tests, compilation, YAML validation,
+and whitespace check passed. The updated GitHub Actions workflow has only been
+validated locally; no hosted run of the protected reporter was available in
+this remediation.
+
+The earlier hosted PR demonstration confirms that the former build detected
+intentional drift. The new protected reporter's hosted execution remains
+**NOT VERIFIED**.
+
+The remaining trust limitation is documented above: the report artifact is
+untrusted and the PR build workflow can be changed by a contributor, so
+repository branch protection and review policy are required.
