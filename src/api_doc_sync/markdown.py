@@ -30,9 +30,18 @@ def render_markdown(model: CanonicalApiModel) -> str:
         "",
         serialize_metadata(model),
         "",
-        "## Operations",
-        "",
     ]
+
+    if model.tags:
+        lines.extend(["## Tags", ""])
+        for tag in model.tags:
+            lines.append(f"### {escape_markdown_text(tag.name)}")
+            if tag.description != NOT_FOUND:
+                lines.append("")
+                lines.append(escape_markdown_text(tag.description))
+            lines.append("")
+
+    lines.extend(["## Operations", ""])
 
     if not model.operations:
         lines.extend(["- **Operations:** " + NOT_FOUND, ""])
@@ -45,10 +54,20 @@ def render_markdown(model: CanonicalApiModel) -> str:
                     "",
                     f"- **Summary:** {escape_markdown_text(operation.summary)}",
                     "",
-                    "#### Parameters",
-                    "",
                 ]
             )
+            if operation.tags:
+                lines.extend(
+                    [
+                        "- **Tags:** "
+                        + ", ".join(
+                            escape_markdown_text(tag)
+                            for tag in operation.tags
+                        ),
+                        "",
+                    ]
+                )
+            lines.extend(["#### Parameters", ""])
             if not operation.parameters:
                 lines.extend(["- " + NOT_FOUND, ""])
             else:
@@ -162,7 +181,6 @@ def _json_schema_text(schema: dict[str, object]) -> str:
     return redact_text(
         json.dumps(
             schema,
-            sort_keys=True,
             indent=2,
             ensure_ascii=False,
         )

@@ -15,6 +15,7 @@ from src.api_doc_sync.model import (
     RequestBodyFact,
     ResponseFact,
     SchemaFact,
+    TagFact,
 )
 
 
@@ -56,6 +57,7 @@ class MarkdownTests(unittest.TestCase):
                     path="/pets",
                     method="GET",
                     summary="List pets",
+                    tags=("Pets",),
                     parameters=(
                         ParameterFact(
                             name="limit",
@@ -85,9 +87,16 @@ class MarkdownTests(unittest.TestCase):
             schemas=(
                 SchemaFact(
                     name="Pet",
-                    schema={"type": "object", "properties": {"name": {"type": "string"}}},
+                    schema={
+                        "type": "object",
+                        "properties": {
+                            "zName": {"type": "string"},
+                            "aName": {"type": "string"},
+                        },
+                    },
                 ),
             ),
+            tags=(TagFact(name="Pets", description="Pet endpoints"),),
         )
 
     def test_renders_approved_fields_and_metadata(self):
@@ -101,6 +110,15 @@ class MarkdownTests(unittest.TestCase):
         self.assertIn("application/json", markdown)
         self.assertIn("Status 200", markdown)
         self.assertIn("Pet", markdown)
+        self.assertIn("## Tags", markdown)
+        self.assertIn("Pet endpoints", markdown)
+        self.assertIn("- **Tags:** Pets", markdown)
+
+    def test_renders_tags_and_schema_fields_in_declared_order(self):
+        markdown = render_markdown(self.sample_model())
+
+        self.assertLess(markdown.index("zName"), markdown.index("aName"))
+        self.assertLess(markdown.index("Pets"), markdown.index("`GET /pets`"))
 
     def test_missing_fields_render_not_found(self):
         markdown = render_markdown(CanonicalApiModel(openapi_version="3.0.3"))

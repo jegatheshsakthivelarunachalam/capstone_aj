@@ -33,6 +33,7 @@ Repository-only OpenAPI artifacts are not the primary discovery source.
 - **FR-4 — Trigger:** Run for pull requests when changed-file globs match:
   `src/**`, `app/**`, `openapi/**`, `docs/api.md`,
   `.github/doc-sync.yml`, `package.json`, `pom.xml`, or `requirements.txt`.
+  Changes to either API sync workflow also trigger validation.
 - **FR-5 — Application startup:** Start the configured application on
   `windows-latest`. Wait up to 5 minutes for readiness.
 - **FR-6 — Readiness:** Poll `health_check_url` when configured. Otherwise,
@@ -175,7 +176,8 @@ No configuration key may contain a credential value.
 8. Compare supported API facts with the committed `docs/api.md`.
 9. On drift:
    - fail the pull-request check;
-   - update or add one summary-only bot comment;
+   - let the protected workflow-run reporter update or add one summary-only
+     bot comment;
    - upload a unified-diff suggested patch;
    - include workflow and artifact links.
 10. On no drift:
@@ -216,6 +218,9 @@ The workflow never commits candidate Markdown to the pull-request branch.
 - The target branch stores `docs/api.md` as the drift baseline.
 - GitHub Actions secrets or OIDC are available when authentication is required.
 - Pull-request permissions allow comments and check reporting.
+- Repository branch protection requires the API Documentation Sync check;
+  the comment reporter is informational and does not replace the required
+  check. Changes to the PR build workflow require maintainer review.
 - External `$ref` resolution is intentionally unsupported.
 
 ## 8. Constraints and dependencies

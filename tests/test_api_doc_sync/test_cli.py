@@ -74,6 +74,7 @@ class CliTests(unittest.TestCase):
         model = CanonicalApiModel(
             openapi_version="3.1.0",
             operations=(OperationFact(path="/health", method="GET"),),
+            missing_facts=("GET /health: response description",),
         )
         config = Mock(
             startup_command="python app.py",
@@ -96,6 +97,10 @@ class CliTests(unittest.TestCase):
         lifecycle.stop.assert_called_once()
         self.assertEqual(result.exit_code, 1)
         self.assertTrue(result.report["missing_baseline"])
+        self.assertEqual(
+            result.report["missing_facts"],
+            ["GET /health: response description"],
+        )
 
     def test_no_drift_returns_success(self):
         model = CanonicalApiModel(
@@ -221,6 +226,149 @@ class CliTests(unittest.TestCase):
             lifecycle_kwargs = lifecycle_type.call_args.kwargs
             self.assertEqual(lifecycle_kwargs["working_directory"], str(app_root))
             self.assertEqual(result.exit_code, 0)
+
+
+    def test_pr_candidate_docs_are_validated_separately_from_trusted_baseline(self):
+        model = CanonicalApiModel(
+            openapi_version="3.1.0",
+            operations=(OperationFact(path="/health", method="GET"),),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app_root = root / "pr-app"
+            baseline_root = root / "baseline"
+
+            (app_root / "docs").mkdir(parents=True)
+            (baseline_root / "docs").mkdir(parents=True)
+
+            candidate = "# Updated API Reference\n"
+            trusted_baseline = "# Previous API Reference\n"
+
+            (app_root / "docs" / "api.md").write_text(
+                candidate, encoding="utf-8"
+            )
+            (baseline_root / "docs" / "api.md").write_text(
+                trusted_baseline, encoding="utf-8"
+            )
+
+            config = DocSyncConfig(
+                startup_command="python app.py",
+                openapi_url="http://127.0.0.1/openapi.json",
+                output_path="docs/api.md",
+                health_check_url=None,
+                shell="pwsh",
+                auth=AuthConfig(),
+            )
+
+            lifecycle = Mock()
+            baseline_drift = Mock(
+                has_drift=True,
+                changed_facts=("paths",),
+                missing_facts=(),
+                path_count=1,
+                schema_count=0,
+                changes={},
+            )
+            candidate_drift = Mock(
+                has_drift=False,
+                changed_facts=(),
+                missing_facts=(),
+                path_count=1,
+                schema_count=0,
+                changes={},
+            )
+
+            with (
+                patch("src.api_doc_sync.cli.load_config", return_value=config),
+                patch("src.api_doc_sync.cli.ApplicationLifecycle", return_value=lifecycle),
+                patch("src.api_doc_sync.cli.retrieve_openapi", return_value=model),
+                patch("src.api_doc_sync.cli.render_markdown", return_value=candidate),
+                patch(
+                    "src.api_doc_sync.cli.detect_drift",
+                    side_effect=[baseline_drift, candidate_drift],
+                ) as detect,
+            ):
+                result = run(
+                    "pr-app/.github/doc-sync.yml",
+                    str(app_root),
+                    str(baseline_root),
+                )
+
+        self.assertEqual(detect.call_count, 2)
+        self.assertEqual(result.exit_code, 0)
+        self.assertTrue(result.report["baseline_has_drift"])
+        self.assertFalse(result.report["candidate_has_drift"])
+        self.assertFalse(result.report["has_drift"])
+
+    def test_pr_candidate_drift_returns_failure_even_when_trusted_baseline_matches(self):
+        model = CanonicalApiModel(
+            openapi_version="3.1.0",
+            operations=(OperationFact(path="/health", method="GET"),),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app_root = root / "pr-app"
+            baseline_root = root / "baseline"
+
+            (app_root / "docs").mkdir(parents=True)
+            (baseline_root / "docs").mkdir(parents=True)
+
+            (app_root / "docs" / "api.md").write_text(
+                "# Incorrect PR API Reference\n", encoding="utf-8"
+            )
+            (baseline_root / "docs" / "api.md").write_text(
+                "# Trusted API Reference\n", encoding="utf-8"
+            )
+
+            config = DocSyncConfig(
+                startup_command="python app.py",
+                openapi_url="http://127.0.0.1/openapi.json",
+                output_path="docs/api.md",
+                health_check_url=None,
+                shell="pwsh",
+                auth=AuthConfig(),
+            )
+
+            lifecycle = Mock()
+            baseline_drift = Mock(
+                has_drift=False,
+                changed_facts=(),
+                missing_facts=(),
+                path_count=1,
+                schema_count=0,
+                changes={},
+            )
+            candidate_drift = Mock(
+                has_drift=True,
+                changed_facts=("paths",),
+                missing_facts=(),
+                path_count=1,
+                schema_count=0,
+                changes={},
+            )
+
+            with (
+                patch("src.api_doc_sync.cli.load_config", return_value=config),
+                patch("src.api_doc_sync.cli.ApplicationLifecycle", return_value=lifecycle),
+                patch("src.api_doc_sync.cli.retrieve_openapi", return_value=model),
+                patch(
+                    "src.api_doc_sync.cli.render_markdown",
+                    return_value="# Generated API Reference\n",
+                ),
+                patch(
+                    "src.api_doc_sync.cli.detect_drift",
+                    side_effect=[baseline_drift, candidate_drift],
+                ),
+            ):
+                result = run(
+                    "pr-app/.github/doc-sync.yml",
+                    str(app_root),
+                    str(baseline_root),
+                )
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertTrue(result.report["candidate_has_drift"])
+        self.assertTrue(result.report["has_drift"])
 
 
 if __name__ == "__main__":

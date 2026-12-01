@@ -11,11 +11,13 @@ resolutions:
 - keep `docs/api.md` as the only committed documentation artifact and embed
   deterministic HTML-comment metadata;
 - redact before Markdown, diff, temp, log, and reporting output;
-- separate the read-only build job from conditional reporting;
+- separate the read-only build workflow from protected summary reporting;
 - bound process-tree cleanup;
 - keep startup readiness, HTTP timeout, and retries as separate stages;
 - stream and bound OpenAPI responses;
 - preserve fork reporting fallback and existing source files.
+- keep the PR build read-only and move commenting to a protected
+  `workflow_run` reporter with bounded artifact validation.
 
 No finding changes, removes, or expands a requirement.
 
@@ -90,14 +92,16 @@ No finding changes, removes, or expands a requirement.
   explicitly separated.
 - **Potential impact:** PR-controlled startup code could accidentally receive
   write permissions or secrets.
-- **Recommended solution:** Use a read-only build job and a conditional
-  reporting job that receives only sanitized summary/diff metadata.
+- **Recommended solution:** Use a read-only PR build and a separate protected
+  default-branch `workflow_run` reporter that validates a bounded summary
+  artifact.
 - **Architecture update:** Required and applied.
 - **Decision:** Approved.
-- **Resolution:** Separate trust boundaries are documented in the architecture
-  and workflow data flow.
-- **Remaining limitation:** Fork PR comment permissions remain unavailable by
-  GitHub event policy.
+- **Resolution:** The PR build uses read-only permissions; the protected
+  reporter does not check out PR code and only publishes validated counts and
+  status. The report artifact is treated as untrusted data.
+- **Remaining limitation:** Repository branch protection must require the
+  read-only API Documentation Sync check; the reporter is informational.
 
 ## DR-05
 
@@ -175,9 +179,11 @@ No finding changes, removes, or expands a requirement.
   failing check and unified-diff artifact as guaranteed fallbacks.
 - **Architecture update:** Required and applied.
 - **Decision:** Approved.
-- **Resolution:** Conditional comments and fallback behavior are documented.
-- **Remaining limitation:** FR-22 remains subject to available
-  `pull-requests: write` permission.
+- **Resolution:** The reporter runs on the protected default branch after the
+  PR build completes, validates the report schema and size, and upserts one
+  summary-only comment.
+- **Remaining limitation:** Comment delivery still depends on repository
+  permission settings and the reporter's GitHub API calls.
 
 ## DR-10
 
@@ -259,9 +265,9 @@ The key approvals are:
 - FR-10 and FR-11: all required authentication modes and secret sources.
 - FR-12: 180-second timeout, four attempts, and fixed 1-second delay.
 - FR-17 and FR-20: deterministic Markdown and semantic drift.
-- FR-22/FR-23: conditional comment with workflow/artifact links.
+- FR-22/FR-23: protected summary-only comment with workflow/artifact links.
 - FR-24/FR-25: unified diff and 5-day artifact retention.
-- FR-26: read-only build permissions and conditional reporting permissions.
+- FR-26: read-only build permissions and protected reporter permissions.
 
 No approved requirement was changed.
 

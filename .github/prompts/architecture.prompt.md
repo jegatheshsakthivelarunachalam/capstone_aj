@@ -3,6 +3,7 @@ description: Design and document a system architecture from approved requirement
 mode: agent
 ---
 
+
 Read `/docs/requirements.md` and the existing project structure. Recommend the
 simplest architecture that satisfies the requirements. Describe components,
 responsibilities, technology choices, data flow, error handling, and security
