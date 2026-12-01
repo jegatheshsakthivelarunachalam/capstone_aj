@@ -53,6 +53,8 @@ jobs:
 
       - name: Start PR application and fetch OpenAPI
         shell: pwsh
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
         run: |
           New-Item -ItemType Directory -Force -Path build | Out-Null
           python -m api_doc_sync.fetch_artifact `
@@ -116,6 +118,8 @@ jobs:
 
       - name: Generate documentation and check drift
         shell: pwsh
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
         run: |
           New-Item -ItemType Directory -Force -Path build | Out-Null
           python -m api_doc_sync `
