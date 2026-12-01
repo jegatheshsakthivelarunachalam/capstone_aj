@@ -1,3 +1,4 @@
+
 name: API Documentation Sync
 
 on:
@@ -9,23 +10,73 @@ on:
       - "docs/api.md"
       - ".github/doc-sync.yml"
       - ".github/workflows/api-doc-sync-report.yml"
+      - ".github/workflows/api-doc-sync.yml"
       - "package.json"
       - "pom.xml"
       - "requirements.txt"
       - "tests/integration/mock_app.py"
-      - ".github/workflows/api-doc-sync.yml"
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    name: Generate and check API documentation
+  fetch-openapi:
+    name: Fetch OpenAPI from PR application
     runs-on: windows-latest
     permissions:
       contents: read
+
     steps:
-      - name: Checkout protected default-branch implementation
+      - name: Checkout trusted API sync engine
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Checkout pull-request application
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr-app
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install trusted dependencies and engine
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -e .
+
+      - name: Start PR application and fetch OpenAPI
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          python -m api_doc_sync.fetch_artifact `
+            --config pr-app/.github/doc-sync.yml `
+            --app-root pr-app `
+            --output build/openapi.json
+
+      - name: Upload OpenAPI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openapi-spec
+          path: build/openapi.json
+          retention-days: 1
+          if-no-files-found: error
+
+  analyze-docs:
+    name: Analyze documentation drift
+    runs-on: windows-latest
+    needs: fetch-openapi
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout trusted API sync engine
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
@@ -39,7 +90,7 @@ jobs:
           path: baseline
           persist-credentials: false
 
-      - name: Checkout pull-request application source
+      - name: Checkout pull-request documentation
         uses: actions/checkout@v4
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
@@ -47,23 +98,31 @@ jobs:
           path: pr-app
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.14"
 
-      - name: Install dependencies
+      - name: Install trusted dependencies and engine
         run: |
-          python -m pip install -r pr-app/requirements.txt
+          python -m pip install -r requirements.txt
           python -m pip install -e .
+
+      - name: Download validated OpenAPI artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: openapi-spec
+          path: build/openapi
 
       - name: Generate documentation and check drift
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path build | Out-Null
           python -m api_doc_sync `
-            --config pr-app/.github/doc-sync.yml `
+            --config .github/doc-sync.yml `
             --app-root pr-app `
             --baseline-root baseline `
+            --openapi-file build/openapi/openapi.json `
             --report build/api-doc-sync-report.json `
             --patch build/docs-api.patch
 
@@ -74,3 +133,4 @@ jobs:
           name: api-doc-sync-report
           path: build/
           retention-days: 5
+          if-no-files-found: warn

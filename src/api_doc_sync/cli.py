@@ -216,13 +216,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="Repository-relative trusted base checkout root used for docs/api.md.",
     )
+    parser.add_argument("--openapi-file", default=None, help="Use a saved OpenAPI document instead of starting the application.")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
     try:
-        result = run(args.config, args.app_root, args.baseline_root)
+        result = run(args.config, args.app_root, args.baseline_root, args.openapi_file)
     except ApiDocSyncError as error:
         print(
             f"{error.code}: {error.message}",

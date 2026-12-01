@@ -34,11 +34,25 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("git push", workflow_text)
         self.assertNotIn("git commit", workflow_text)
         self.assertNotIn("reporting:", workflow_text)
-        self.assertEqual(list(workflow["jobs"]), ["build"])
         self.assertEqual(
-            workflow["jobs"]["build"]["permissions"],
-            {"contents": "read"},
+            list(workflow["jobs"]),
+            ["fetch-openapi", "analyze-docs"],
         )
+
+        fetch_job = workflow["jobs"]["fetch-openapi"]
+        analysis_job = workflow["jobs"]["analyze-docs"]
+
+        self.assertEqual(fetch_job["permissions"], {"contents": "read"})
+        self.assertEqual(analysis_job["permissions"], {"contents": "read"})
+
+        self.assertIn("python -m api_doc_sync.fetch_artifact", workflow_text)
+        self.assertIn("name: openapi-spec", workflow_text)
+        self.assertEqual(analysis_job["needs"], "fetch-openapi")
+        self.assertIn(
+            "--openapi-file build/openapi/openapi.json",
+            workflow_text,
+        )
+        self.assertIn("--config .github/doc-sync.yml", workflow_text)
 
     def test_protected_workflow_run_reporter_validates_artifact_and_only_summarizes(self):
         workflow_path = WORKFLOW_DIR / "api-doc-sync-report.yml"
@@ -96,7 +110,8 @@ class WorkflowTests(unittest.TestCase):
 
         self.assertIsInstance(workflow, dict)
         self.assertIn("jobs", workflow)
-        self.assertIn("build", workflow["jobs"])
+        self.assertIn("fetch-openapi", workflow["jobs"])
+        self.assertIn("analyze-docs", workflow["jobs"])
         self.assertIsInstance(reporter, dict)
         self.assertIn("jobs", reporter)
         self.assertIn("report", reporter["jobs"])
