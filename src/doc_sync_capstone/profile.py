@@ -32,6 +32,7 @@ class TechnicalProfile:
     languages: str
     readme_summary: str
     manifest_summaries: list[tuple[str, str]]
+    source_layout: list[str] = field(default_factory=list)
 
 
 def parse_github_url(repository_url: str) -> tuple[str, str]:
@@ -216,6 +217,43 @@ def summarize_requirements(content: str) -> str:
     return redact_secrets(", ".join(sorted(set(requirements), key=str.casefold)))
 
 
+def summarize_pyproject(content: str) -> str:
+    """Summarize project metadata from a pyproject.toml file."""
+    try:
+        import tomllib
+        data = tomllib.loads(content)
+    except ModuleNotFoundError:
+        # Python 3.10 fallback for the common PEP 621 project fields.
+        section_match = re.search(r"(?ms)^\[project\]\s*(.*?)(?=^\[|\Z)", content)
+        section = section_match.group(1) if section_match else ""
+        def string_field(key: str) -> str:
+            match = re.search(r'(?m)^' + re.escape(key) + r'\s*=\s*"([^"]*)"', section)
+            return match.group(1) if match else NOT_FOUND
+        dependency_match = re.search(r"(?ms)^dependencies\s*=\s*\[(.*?)\]", section)
+        dependencies = re.findall(r'"([^"]+)"', dependency_match.group(1)) if dependency_match else []
+        data = {"project": {
+            "name": string_field("name"),
+            "version": string_field("version"),
+            "requires-python": string_field("requires-python"),
+            "dependencies": dependencies,
+        }}
+    except ValueError:
+        raise ValueError("Invalid pyproject.toml TOML.") from None
+
+    project = data.get("project") if isinstance(data, dict) else None
+    if not isinstance(project, dict):
+        return NOT_FOUND
+    name = project.get("name") if isinstance(project.get("name"), str) else NOT_FOUND
+    version = project.get("version") if isinstance(project.get("version"), str) else NOT_FOUND
+    runtime = project.get("requires-python") if isinstance(project.get("requires-python"), str) else NOT_FOUND
+    dependencies = project.get("dependencies")
+    items = [item.strip() for item in dependencies if isinstance(item, str) and item.strip()] if isinstance(dependencies, list) else []
+    dependency_text = ", ".join(sorted(items, key=str.casefold)) if items else NOT_FOUND
+    return redact_secrets(
+        f"project: {name}; version: {version}; Python runtime: {runtime}; dependencies: {dependency_text}"
+    )
+
+
 def summarize_pom(content: str) -> str:
     if re.search(r"(?is)<!DOCTYPE|<!ENTITY", content):
         raise ValueError("pom.xml must not contain DTD or entity declarations.")
@@ -285,6 +323,7 @@ def collect_profile(repository_url: str) -> TechnicalProfile:
 
     readme = NOT_FOUND
     manifest_summaries: list[tuple[str, str]] = []
+    source_layout: list[str] = []
     if default_branch != NOT_FOUND:
         tree_url = (
             f"{api_repo}/git/trees/{urllib.parse.quote(default_branch, safe='')}"
@@ -297,7 +336,7 @@ def collect_profile(repository_url: str) -> TechnicalProfile:
         if not isinstance(entries, list):
             raise RepositoryError("GitHub returned an invalid repository tree.")
 
-        supported = {"package.json", "requirements.txt", "pom.xml"}
+        supported = {"package.json", "requirements.txt", "pom.xml", "pyproject.toml"}
         paths = sorted(
             entry["path"]
             for entry in entries
@@ -309,6 +348,18 @@ def collect_profile(repository_url: str) -> TechnicalProfile:
                 or entry["path"].rsplit("/", 1)[-1].casefold() == "readme.md"
             )
         )
+        layout_items: set[str] = set()
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("type") != "blob":
+                continue
+            path_value = entry.get("path")
+            if not isinstance(path_value, str):
+                continue
+            parts = path_value.split("/")
+            if len(parts) >= 2 and parts[0] in {"src", "tests", "docs", ".github"}:
+                layout_items.add("/".join(parts[:2]) + "/")
+        source_layout = sorted(layout_items, key=str.casefold)[:30]
+
         for path in paths:
             content = read_github_file(owner, repository, path, default_branch)
             filename = path.rsplit("/", 1)[-1].casefold()
@@ -321,6 +372,27 @@ def collect_profile(repository_url: str) -> TechnicalProfile:
                 manifest_summaries.append((path, summarize_requirements(content)))
             elif filename == "pom.xml":
                 manifest_summaries.append((path, summarize_pom(content)))
+            elif filename == "pyproject.toml":
+                manifest_summaries.append((path, summarize_pyproject(content)))
+
+        if languages == NOT_FOUND:
+            extensions = {
+                ".py": "Python", ".js": "JavaScript", ".jsx": "JavaScript",
+                ".ts": "TypeScript", ".tsx": "TypeScript", ".java": "Java",
+                ".go": "Go", ".rs": "Rust", ".cs": "C#", ".cpp": "C++",
+                ".cc": "C++", ".c": "C", ".rb": "Ruby", ".php": "PHP",
+                ".swift": "Swift", ".kt": "Kotlin", ".html": "HTML",
+                ".css": "CSS", ".sql": "SQL", ".sh": "Shell",
+            }
+            detected = {
+                extensions[Path(entry["path"]).suffix.casefold()]
+                for entry in entries
+                if isinstance(entry, dict)
+                and isinstance(entry.get("path"), str)
+                and Path(entry["path"]).suffix.casefold() in extensions
+            }
+            if detected:
+                languages = ", ".join(sorted(detected, key=str.casefold))
 
     languages = redact_secrets(languages)
     return TechnicalProfile(
@@ -331,6 +403,7 @@ def collect_profile(repository_url: str) -> TechnicalProfile:
         languages=languages,
         readme_summary=readme,
         manifest_summaries=manifest_summaries,
+        source_layout=source_layout,
     )
 
 
@@ -355,9 +428,18 @@ def render_markdown(profile: TechnicalProfile) -> str:
         "",
         markdown_text(profile.readme_summary),
         "",
-        "## Dependency and runtime manifests",
+        "## Project structure",
         "",
     ]
+    if profile.source_layout:
+        lines.extend(f"- **{markdown_text(path)}**" for path in profile.source_layout)
+    else:
+        lines.append(f"- {NOT_FOUND}")
+    lines.extend([
+        "",
+        "## Dependency and runtime manifests",
+        "",
+    ])
     if profile.manifest_summaries:
         lines.extend(
             f"- **{markdown_text(path)}** — {markdown_text(summary)}"
