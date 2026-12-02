@@ -1,4 +1,4 @@
-startup_command: "python tests/integration/mock_app.py --port 8000 --mode success"
+startup_command: "python tests/integration/mock_app.py --port 8000 --mode success --demo-drift"
 openapi_url: "http://127.0.0.1:8000/openapi.json"
 output_path: "docs/api.md"
 health_check_url: "http://127.0.0.1:8000/health"
