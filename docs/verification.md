@@ -72,7 +72,7 @@ A separate clean-baseline scenario was also tested and returned exit code `0`.
 
 Pull request:
 
-[PR #4 â€” Demo: Detect API documentation drift](https://github.com/jegatheshsakthivelarunachalam/capstone_aj/pull/4)
+[PR #4 Demo: Detect API documentation drift](https://github.com/jegatheshsakthivelarunachalam/capstone_aj/pull/4)
 
 Recorded historical workflow behavior:
 

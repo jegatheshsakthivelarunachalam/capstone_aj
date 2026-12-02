@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 import argparse
@@ -47,7 +48,10 @@ def parse_github_url(repository_url: str) -> tuple[str, str]:
         or parsed.fragment
         or len(parts) != 2
     ):
-        raise ValueError("Use a public GitHub URL in the form https://github.com/owner/repository.")
+        raise ValueError(
+            "Use a public GitHub URL in the form "
+            "https://github.com/owner/repository."
+        )
 
     owner, repository = parts
     if repository.endswith(".git"):
@@ -75,9 +79,13 @@ def request_json(url: str) -> dict[str, object]:
         with urllib.request.urlopen(request, timeout=15) as response:
             payload = response.read()
     except urllib.error.HTTPError as error:
-        raise RepositoryError(f"GitHub API request failed with HTTP {error.code}.") from None
+        raise RepositoryError(
+            f"GitHub API request failed with HTTP {error.code}."
+        ) from None
     except (urllib.error.URLError, TimeoutError, OSError):
-        raise RepositoryError("GitHub API request failed; check connectivity and try again.") from None
+        raise RepositoryError(
+            "GitHub API request failed; check connectivity and try again."
+        ) from None
 
     try:
         result = json.loads(payload)
@@ -88,7 +96,12 @@ def request_json(url: str) -> dict[str, object]:
     return result
 
 
-def read_github_file(owner: str, repository: str, path: str, branch: str) -> str:
+def read_github_file(
+    owner: str,
+    repository: str,
+    path: str,
+    branch: str,
+) -> str:
     encoded_path = urllib.parse.quote(path, safe="/")
     endpoint = (
         f"{API_ROOT}/repos/{urllib.parse.quote(owner)}/"
@@ -97,9 +110,18 @@ def read_github_file(owner: str, repository: str, path: str, branch: str) -> str
     )
     result = request_json(endpoint)
     size = result.get("size")
-    if isinstance(size, int) and not isinstance(size, bool) and size > MAX_FILE_BYTES:
-        raise RepositoryError("A supported repository file exceeds the 1 MB inspection limit.")
-    if result.get("encoding") != "base64" or not isinstance(result.get("content"), str):
+    if (
+        isinstance(size, int)
+        and not isinstance(size, bool)
+        and size > MAX_FILE_BYTES
+    ):
+        raise RepositoryError(
+            "A supported repository file exceeds the 1 MB inspection limit."
+        )
+    if (
+        result.get("encoding") != "base64"
+        or not isinstance(result.get("content"), str)
+    ):
         raise RepositoryError("GitHub returned an unsupported file encoding.")
 
     try:
@@ -108,17 +130,22 @@ def read_github_file(owner: str, repository: str, path: str, branch: str) -> str
     except (ValueError, binascii.Error):
         raise RepositoryError("GitHub returned invalid file content.") from None
     if len(content) > MAX_FILE_BYTES:
-        raise RepositoryError("A supported repository file exceeds the 1 MB inspection limit.")
+        raise RepositoryError(
+            "A supported repository file exceeds the 1 MB inspection limit."
+        )
     try:
         return content.decode("utf-8")
     except UnicodeDecodeError:
-        raise RepositoryError("A supported repository file is not valid UTF-8.") from None
+        raise RepositoryError(
+            "A supported repository file is not valid UTF-8."
+        ) from None
 
 
 def redact_secrets(text: str) -> str:
     patterns = (
         (
-            r"(?is)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
+            r"(?is)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?"
+            r"-----END [A-Z ]*PRIVATE KEY-----",
             "[REDACTED]",
         ),
         (r"\bgithub_pat_[A-Za-z0-9_]{20,}\b", "[REDACTED]"),
@@ -128,10 +155,14 @@ def redact_secrets(text: str) -> str:
         (r"\bsk-[A-Za-z0-9_-]{20,}\b", "[REDACTED]"),
         (r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b", "[REDACTED]"),
         (
-            r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b",
+            r"\beyJ[A-Za-z0-9_-]{10,}\."
+            r"[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b",
             "[REDACTED]",
         ),
-        (r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*", "Bearer [REDACTED]"),
+        (
+            r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*",
+            "Bearer [REDACTED]",
+        ),
         (
             r"(?i)(?<!\w)([\"']?)(password|passwd|secret|secret[_-]?key|token|credential|"
             r"authorization|auth|api[_-]?(?:key|token|secret)|"
@@ -141,7 +172,10 @@ def redact_secrets(text: str) -> str:
             r"(\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|[^\s<>]+)",
             r"\1\2\1\3[REDACTED]",
         ),
-        (r"https?://[^/\s:@]+:[^/\s@]+@", "https://[REDACTED]@"),
+        (
+            r"https?://[^/\s:@]+:[^/\s@]+@",
+            "https://[REDACTED]@",
+        ),
     )
     for pattern, replacement in patterns:
         text = re.sub(pattern, replacement, text)
@@ -177,7 +211,11 @@ def summarize_package_json(content: str) -> str:
         raise ValueError("Invalid package.json structure.")
 
     name = data.get("name") if isinstance(data.get("name"), str) else NOT_FOUND
-    version = data.get("version") if isinstance(data.get("version"), str) else NOT_FOUND
+    version = (
+        data.get("version")
+        if isinstance(data.get("version"), str)
+        else NOT_FOUND
+    )
     engines = data.get("engines")
     runtime = engines.get("node") if isinstance(engines, dict) else NOT_FOUND
     if not isinstance(runtime, str) or not runtime:
@@ -214,29 +252,49 @@ def summarize_requirements(content: str) -> str:
             requirements.append(f"{name}{version}")
     if not requirements:
         return NOT_FOUND
-    return redact_secrets(", ".join(sorted(set(requirements), key=str.casefold)))
+    return redact_secrets(
+        ", ".join(sorted(set(requirements), key=str.casefold))
+    )
 
 
 def summarize_pyproject(content: str) -> str:
     """Summarize project metadata from a pyproject.toml file."""
     try:
         import tomllib
+
         data = tomllib.loads(content)
     except ModuleNotFoundError:
         # Python 3.10 fallback for the common PEP 621 project fields.
-        section_match = re.search(r"(?ms)^\[project\]\s*(.*?)(?=^\[|\Z)", content)
+        section_match = re.search(
+            r"(?ms)^\[project\]\s*(.*?)(?=^\[|\Z)",
+            content,
+        )
         section = section_match.group(1) if section_match else ""
+
         def string_field(key: str) -> str:
-            match = re.search(r'(?m)^' + re.escape(key) + r'\s*=\s*"([^"]*)"', section)
+            match = re.search(
+                r'(?m)^' + re.escape(key) + r'\s*=\s*"([^"]*)"',
+                section,
+            )
             return match.group(1) if match else NOT_FOUND
-        dependency_match = re.search(r"(?ms)^dependencies\s*=\s*\[(.*?)\]", section)
-        dependencies = re.findall(r'"([^"]+)"', dependency_match.group(1)) if dependency_match else []
-        data = {"project": {
-            "name": string_field("name"),
-            "version": string_field("version"),
-            "requires-python": string_field("requires-python"),
-            "dependencies": dependencies,
-        }}
+
+        dependency_match = re.search(
+            r"(?ms)^dependencies\s*=\s*\[(.*?)\]",
+            section,
+        )
+        dependencies = (
+            re.findall(r'"([^"]+)"', dependency_match.group(1))
+            if dependency_match
+            else []
+        )
+        data = {
+            "project": {
+                "name": string_field("name"),
+                "version": string_field("version"),
+                "requires-python": string_field("requires-python"),
+                "dependencies": dependencies,
+            }
+        }
     except ValueError:
         raise ValueError("Invalid pyproject.toml TOML.") from None
 
@@ -244,19 +302,42 @@ def summarize_pyproject(content: str) -> str:
     if not isinstance(project, dict):
         return NOT_FOUND
     name = project.get("name") if isinstance(project.get("name"), str) else NOT_FOUND
-    version = project.get("version") if isinstance(project.get("version"), str) else NOT_FOUND
-    runtime = project.get("requires-python") if isinstance(project.get("requires-python"), str) else NOT_FOUND
+    version = (
+        project.get("version")
+        if isinstance(project.get("version"), str)
+        else NOT_FOUND
+    )
+    runtime = (
+        project.get("requires-python")
+        if isinstance(project.get("requires-python"), str)
+        else NOT_FOUND
+    )
     dependencies = project.get("dependencies")
-    items = [item.strip() for item in dependencies if isinstance(item, str) and item.strip()] if isinstance(dependencies, list) else []
-    dependency_text = ", ".join(sorted(items, key=str.casefold)) if items else NOT_FOUND
+    items = (
+        [
+            item.strip()
+            for item in dependencies
+            if isinstance(item, str) and item.strip()
+        ]
+        if isinstance(dependencies, list)
+        else []
+    )
+    dependency_text = (
+        ", ".join(sorted(items, key=str.casefold))
+        if items
+        else NOT_FOUND
+    )
     return redact_secrets(
-        f"project: {name}; version: {version}; Python runtime: {runtime}; dependencies: {dependency_text}"
+        f"project: {name}; version: {version}; "
+        f"Python runtime: {runtime}; dependencies: {dependency_text}"
     )
 
 
 def summarize_pom(content: str) -> str:
     if re.search(r"(?is)<!DOCTYPE|<!ENTITY", content):
-        raise ValueError("pom.xml must not contain DTD or entity declarations.")
+        raise ValueError(
+            "pom.xml must not contain DTD or entity declarations."
+        )
     try:
         root = ET.fromstring(content)
     except ET.ParseError:
@@ -265,21 +346,39 @@ def summarize_pom(content: str) -> str:
         raise ValueError("Invalid pom.xml structure.")
     local_name = lambda element: element.tag.rsplit("}", 1)[-1]
 
-    def child(parent: ET.Element | None, name: str) -> ET.Element | None:
+    def child(
+        parent: ET.Element | None,
+        name: str,
+    ) -> ET.Element | None:
         if parent is None:
             return None
-        return next((element for element in list(parent) if local_name(element) == name), None)
+        return next(
+            (
+                element
+                for element in list(parent)
+                if local_name(element) == name
+            ),
+            None,
+        )
 
     def value(parent: ET.Element | None, name: str) -> str:
         element = child(parent, name)
-        text = element.text.strip() if element is not None and element.text else ""
+        text = (
+            element.text.strip()
+            if element is not None and element.text
+            else ""
+        )
         return text or NOT_FOUND
 
     properties = child(root, "properties")
     runtime = next(
         (
             value(properties, key)
-            for key in ("maven.compiler.release", "maven.compiler.source", "java.version")
+            for key in (
+                "maven.compiler.release",
+                "maven.compiler.source",
+                "java.version",
+            )
             if value(properties, key) != NOT_FOUND
         ),
         NOT_FOUND,
@@ -295,9 +394,14 @@ def summarize_pom(content: str) -> str:
             version = value(dependency, "version")
             if artifact != NOT_FOUND:
                 dependencies.append(f"{group}:{artifact}:{version}")
-    dependency_text = ", ".join(sorted(dependencies)) if dependencies else NOT_FOUND
+    dependency_text = (
+        ", ".join(sorted(dependencies))
+        if dependencies
+        else NOT_FOUND
+    )
     summary = (
-        f"artifact: {value(root, 'artifactId')}; version: {value(root, 'version')}; "
+        f"artifact: {value(root, 'artifactId')}; "
+        f"version: {value(root, 'version')}; "
         f"Java runtime: {runtime}; dependencies: {dependency_text}"
     )
     return redact_secrets(summary)
@@ -305,38 +409,59 @@ def summarize_pom(content: str) -> str:
 
 def collect_profile(repository_url: str) -> TechnicalProfile:
     owner, repository = parse_github_url(repository_url)
-    api_repo = f"{API_ROOT}/repos/{urllib.parse.quote(owner)}/{urllib.parse.quote(repository)}"
+    api_repo = (
+        f"{API_ROOT}/repos/{urllib.parse.quote(owner)}/"
+        f"{urllib.parse.quote(repository)}"
+    )
     metadata = request_json(api_repo)
     branch = metadata.get("default_branch")
-    default_branch = branch if isinstance(branch, str) and branch else NOT_FOUND
+    default_branch = (
+        branch if isinstance(branch, str) and branch else NOT_FOUND
+    )
 
     full_name = metadata.get("full_name")
-    repository_name = full_name if isinstance(full_name, str) and full_name else repository
+    repository_name = (
+        full_name if isinstance(full_name, str) and full_name else repository
+    )
     description = metadata.get("description")
-    description_text = description if isinstance(description, str) and description else NOT_FOUND
+    description_text = (
+        description if isinstance(description, str) and description else NOT_FOUND
+    )
     description_text = redact_secrets(description_text)
 
     language_data = request_json(f"{api_repo}/languages")
     if any(not isinstance(language, str) for language in language_data):
         raise RepositoryError("GitHub returned invalid language data.")
-    languages = ", ".join(sorted(language_data, key=str.casefold)) if language_data else NOT_FOUND
+    languages = (
+        ", ".join(sorted(language_data, key=str.casefold))
+        if language_data
+        else NOT_FOUND
+    )
 
     readme = NOT_FOUND
     manifest_summaries: list[tuple[str, str]] = []
     source_layout: list[str] = []
     if default_branch != NOT_FOUND:
         tree_url = (
-            f"{api_repo}/git/trees/{urllib.parse.quote(default_branch, safe='')}"
+            f"{api_repo}/git/trees/"
+            f"{urllib.parse.quote(default_branch, safe='')}"
             "?recursive=1"
         )
         tree_data = request_json(tree_url)
         if tree_data.get("truncated") is True:
-            raise RepositoryError("GitHub returned an incomplete repository tree.")
+            raise RepositoryError(
+                "GitHub returned an incomplete repository tree."
+            )
         entries = tree_data.get("tree")
         if not isinstance(entries, list):
             raise RepositoryError("GitHub returned an invalid repository tree.")
 
-        supported = {"package.json", "requirements.txt", "pom.xml", "pyproject.toml"}
+        supported = {
+            "package.json",
+            "requirements.txt",
+            "pom.xml",
+            "pyproject.toml",
+        }
         paths = sorted(
             entry["path"]
             for entry in entries
@@ -363,28 +488,53 @@ def collect_profile(repository_url: str) -> TechnicalProfile:
         source_layout = sorted(layout_items, key=str.casefold)[:30]
 
         for path in paths:
-            content = read_github_file(owner, repository, path, default_branch)
+            content = read_github_file(
+                owner,
+                repository,
+                path,
+                default_branch,
+            )
             filename = path.rsplit("/", 1)[-1].casefold()
             if filename == "readme.md":
                 if readme == NOT_FOUND:
                     readme = readme_summary(content)
             elif filename == "package.json":
-                manifest_summaries.append((path, summarize_package_json(content)))
+                manifest_summaries.append(
+                    (path, summarize_package_json(content))
+                )
             elif filename == "requirements.txt":
-                manifest_summaries.append((path, summarize_requirements(content)))
+                manifest_summaries.append(
+                    (path, summarize_requirements(content))
+                )
             elif filename == "pom.xml":
                 manifest_summaries.append((path, summarize_pom(content)))
             elif filename == "pyproject.toml":
-                manifest_summaries.append((path, summarize_pyproject(content)))
+                manifest_summaries.append(
+                    (path, summarize_pyproject(content))
+                )
 
         if languages == NOT_FOUND:
             extensions = {
-                ".py": "Python", ".js": "JavaScript", ".jsx": "JavaScript",
-                ".ts": "TypeScript", ".tsx": "TypeScript", ".java": "Java",
-                ".go": "Go", ".rs": "Rust", ".cs": "C#", ".cpp": "C++",
-                ".cc": "C++", ".c": "C", ".rb": "Ruby", ".php": "PHP",
-                ".swift": "Swift", ".kt": "Kotlin", ".html": "HTML",
-                ".css": "CSS", ".sql": "SQL", ".sh": "Shell",
+                ".py": "Python",
+                ".js": "JavaScript",
+                ".jsx": "JavaScript",
+                ".ts": "TypeScript",
+                ".tsx": "TypeScript",
+                ".java": "Java",
+                ".go": "Go",
+                ".rs": "Rust",
+                ".cs": "C#",
+                ".cpp": "C++",
+                ".cc": "C++",
+                ".c": "C",
+                ".rb": "Ruby",
+                ".php": "PHP",
+                ".swift": "Swift",
+                ".kt": "Kotlin",
+                ".html": "HTML",
+                ".css": "CSS",
+                ".sql": "SQL",
+                ".sh": "Shell",
             }
             detected = {
                 extensions[Path(entry["path"]).suffix.casefold()]
@@ -411,8 +561,40 @@ def collect_profile(repository_url: str) -> TechnicalProfile:
 
 def markdown_text(text: str) -> str:
     safe_text = " ".join(redact_secrets(text).split())
+
+    # Protect version constraints so HTML escaping does not convert
+    # operators such as >= and < into HTML entities.
+    constraints: list[str] = []
+    marker = "\uE000VERSIONCONSTRAINT"
+
+    while marker in safe_text:
+        marker += "X"
+
+    def protect_constraint(match: re.Match[str]) -> str:
+        constraints.append(match.group(0))
+        return f"{marker}{len(constraints) - 1}\uE001"
+
+    safe_text = re.sub(
+        r"(?:===|==|~=|!=|<=|>=|<|>)\s*"
+        r"[0-9][A-Za-z0-9.*+!_-]*",
+        protect_constraint,
+        safe_text,
+    )
+
     escaped_html = html.escape(safe_text)
-    return re.sub(r"([\\`*_{}\[\]()#+.!|>~-])", r"\\\1", escaped_html)
+    escaped_markdown = re.sub(
+        r"([\\`*_{}\[\]()#+.!|~-])",
+        r"\\\1",
+        escaped_html,
+    )
+
+    for index, constraint in enumerate(constraints):
+        escaped_markdown = escaped_markdown.replace(
+            f"{marker}{index}\uE001",
+            constraint,
+        )
+
+    return escaped_markdown
 
 
 def render_markdown(profile: TechnicalProfile) -> str:
@@ -434,14 +616,19 @@ def render_markdown(profile: TechnicalProfile) -> str:
         "",
     ]
     if profile.source_layout:
-        lines.extend(f"- **{markdown_text(path)}**" for path in profile.source_layout)
+        lines.extend(
+            f"- **{markdown_text(path)}**"
+            for path in profile.source_layout
+        )
     else:
         lines.append(f"- {NOT_FOUND}")
-    lines.extend([
-        "",
-        "## Dependency and runtime manifests",
-        "",
-    ])
+    lines.extend(
+        [
+            "",
+            "## Dependency and runtime manifests",
+            "",
+        ]
+    )
     if profile.manifest_summaries:
         lines.extend(
             f"- **{markdown_text(path)}** — {markdown_text(summary)}"
@@ -454,15 +641,39 @@ def render_markdown(profile: TechnicalProfile) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Generate a public GitHub repository Technical Profile.")
-    parser.add_argument("repository_url", help="Public GitHub repository URL")
-    parser.add_argument("--output", default="technical-profile.md", help="Markdown output path")
-    parser.add_argument("--force", action="store_true", help="Replace an existing output file")
+    parser = argparse.ArgumentParser(
+        description="Generate a public GitHub repository Technical Profile."
+    )
+    parser.add_argument(
+        "repository_url",
+        help="Public GitHub repository URL",
+    )
+    parser.add_argument(
+        "--output",
+        default="technical-profile.md",
+        help="Markdown output path",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Replace an existing output file",
+    )
     args = parser.parse_args(argv)
+
+    try:
+        parse_github_url(args.repository_url)
+    except ValueError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+
     output = Path(args.output)
     if output.exists() and not args.force:
-        print("Output already exists; choose another path or pass --force.", file=sys.stderr)
+        print(
+            "Output already exists; choose another path or pass --force.",
+            file=sys.stderr,
+        )
         return 2
+
     try:
         profile = collect_profile(args.repository_url)
         markdown = render_markdown(profile)
@@ -474,5 +685,6 @@ def main(argv: list[str] | None = None) -> int:
     except OSError:
         print("Could not write the output file.", file=sys.stderr)
         return 1
+
     print("Technical Profile generated.")
     return 0
