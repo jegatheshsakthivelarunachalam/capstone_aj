@@ -356,8 +356,10 @@ def collect_profile(repository_url: str) -> TechnicalProfile:
             if not isinstance(path_value, str):
                 continue
             parts = path_value.split("/")
-            if len(parts) >= 2 and parts[0] in {"src", "tests", "docs", ".github"}:
+            if parts[0] == "src" and len(parts) >= 2:
                 layout_items.add("/".join(parts[:2]) + "/")
+            elif parts[0] in {"tests", "docs", ".github"}:
+                layout_items.add(parts[0] + "/")
         source_layout = sorted(layout_items, key=str.casefold)[:30]
 
         for path in paths:
