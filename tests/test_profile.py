@@ -360,5 +360,49 @@ class MainTests(unittest.TestCase):
         self.assertIn("GitHub URL", stderr.getvalue())
 
 
+class EnhancedProfileTests(unittest.TestCase):
+    def test_summarizes_pyproject_metadata(self):
+        summary = profile.summarize_pyproject('''[project]
+name = "sample-app"
+version = "2.0"
+requires-python = ">=3.10"
+dependencies = ["fastapi>=0.100", "httpx==0.27"]
+''')
+        self.assertIn("project: sample-app", summary)
+        self.assertIn("Python runtime: >=3.10", summary)
+        self.assertIn("fastapi>=0.100", summary)
+        self.assertIn("httpx==0.27", summary)
+
+    def test_detects_python_language_and_project_layout_when_api_languages_empty(self):
+        with (
+            patch(
+                "src.doc_sync_capstone.profile.request_json",
+                side_effect=[
+                    {"full_name": "example/project", "default_branch": "main"},
+                    {},
+                    {
+                        "truncated": False,
+                        "tree": [
+                            {"path": "src/api_doc_sync/cli.py", "type": "blob"},
+                            {"path": "src/doc_sync_capstone/profile.py", "type": "blob"},
+                            {"path": "tests/test_profile.py", "type": "blob"},
+                            {"path": "README.md", "type": "blob"},
+                        ],
+                    },
+                ],
+            ),
+            patch(
+                "src.doc_sync_capstone.profile.read_github_file",
+                return_value="# Project\n\nA project summary.",
+            ),
+        ):
+            result = profile.collect_profile("https://github.com/example/project")
+
+        self.assertEqual(result.languages, "Python")
+        self.assertIn("src/api_doc_sync/", result.source_layout)
+        self.assertIn("src/doc_sync_capstone/", result.source_layout)
+        self.assertIn("tests/", result.source_layout)
+
+
 if __name__ == "__main__":
     unittest.main()
