@@ -295,10 +295,10 @@ class CliTests(unittest.TestCase):
                 )
 
         self.assertEqual(detect.call_count, 2)
-        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(result.exit_code, 1)
         self.assertTrue(result.report["baseline_has_drift"])
         self.assertFalse(result.report["candidate_has_drift"])
-        self.assertFalse(result.report["has_drift"])
+        self.assertTrue(result.report["has_drift"])
 
     def test_pr_candidate_drift_returns_failure_even_when_trusted_baseline_matches(self):
         model = CanonicalApiModel(

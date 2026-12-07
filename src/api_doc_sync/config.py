@@ -345,12 +345,27 @@ def load_config(
     path: str | os.PathLike[str] = ".github/doc-sync.yml",
     *,
     environ: Mapping[str, str] | None = None,
+    protected_path: str | os.PathLike[str] | None = None,
 ) -> DocSyncConfig:
     """Load and validate an API synchronization configuration."""
 
     mapping = _load_yaml(Path(path))
     overrides = _parse_environment_overrides(mapping)
     effective = _apply_overrides(mapping, overrides, environ or os.environ)
+
+    if protected_path is not None:
+        protected_mapping = _load_yaml(Path(protected_path))
+        protected_overrides = _parse_environment_overrides(protected_mapping)
+        protected_effective = _apply_overrides(
+            protected_mapping,
+            protected_overrides,
+            environ or os.environ,
+        )
+        protected_auth = protected_effective.get("auth")
+        if protected_auth is not None:
+            effective["auth"] = protected_auth
+        else:
+            effective["auth"] = {"mode": "none", "secret_names": {}}
 
     startup_command = _require_nonempty_mapping(effective, "startup_command")
     openapi_url = _validate_absolute_url(

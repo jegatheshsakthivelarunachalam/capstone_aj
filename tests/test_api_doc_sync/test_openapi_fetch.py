@@ -174,6 +174,18 @@ class OpenAPIFetcherTests(unittest.TestCase):
                 AuthConfig(),
             )
 
+    def test_rejects_credentials_to_loopback_pr_application(self):
+        fetcher = OpenAPIFetcher(opener=Mock())
+        auth = AuthConfig(
+            mode="bearer",
+            secret_names={"token": "API_TOKEN"},
+        )
+        with self.assertRaisesRegex(FetchError, "local PR application"):
+            fetcher.fetch(
+                "http://127.0.0.1:8000/openapi.json",
+                auth,
+            )
+
     def test_retries_four_total_attempts(self):
         opener = Mock(side_effect=OSError("unavailable"))
         fetcher = OpenAPIFetcher(opener=opener, sleep=Mock())

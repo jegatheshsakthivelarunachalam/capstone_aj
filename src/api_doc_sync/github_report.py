@@ -12,6 +12,35 @@ from .errors import ArtifactError
 from .security import redact_text
 
 
+_RAW_OPENAPI_MARKERS = (
+    '"openapi"',
+    "openapi:",
+    "swagger:",
+)
+
+
+def _is_safe_patch_text(text: str) -> bool:
+    lowered = text.lower()
+    if any(marker in lowered for marker in _RAW_OPENAPI_MARKERS):
+        return False
+    if "authorization:" in lowered or "bearer " in lowered:
+        return False
+    return True
+
+
+def write_safe_patch_text(path: str, text: str) -> str:
+    safe_text = redact_text(text)
+    if not _is_safe_patch_text(safe_text):
+        return ""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        target.write_text(safe_text, encoding="utf-8")
+    except OSError:
+        raise ArtifactError("Unified-diff artifact could not be written.") from None
+    return str(target)
+
+
 @dataclass(frozen=True)
 class UnifiedDiff:
     text: str

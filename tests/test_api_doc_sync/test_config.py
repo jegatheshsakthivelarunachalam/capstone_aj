@@ -251,6 +251,33 @@ class ConfigParserTests(unittest.TestCase):
                 with self.assertRaises(ConfigurationError):
                     load_config(path)
 
+    def test_protected_config_controls_authentication_policy(self):
+        pr_path = self.write_config(
+            'startup_command: "python mock_app.py"\n'
+            'openapi_url: "https://api.example.com/openapi.json"\n'
+            'output_path: "docs/api.md"\n'
+            "auth:\n"
+            '  mode: "bearer"\n'
+            "  secret_names:\n"
+            '    token: "PR_TOKEN"\n'
+        )
+        protected_path = self.write_config(
+            'startup_command: "python mock_app.py"\n'
+            'openapi_url: "https://api.example.com/openapi.json"\n'
+            'output_path: "docs/api.md"\n'
+            "auth:\n"
+            '  mode: "none"\n'
+            "  secret_names: {}\n"
+        )
+
+        config = load_config(
+            pr_path,
+            protected_path=protected_path,
+        )
+
+        self.assertEqual(config.auth.mode, "none")
+        self.assertEqual(config.auth.secret_names, {})
+
     def test_unknown_auth_mode_is_rejected(self):
         path = self.write_config(
             'startup_command: "python mock_app.py"\n'

@@ -1,5 +1,23 @@
 # Requirements: Automated API Documentation Sync
 
+## Document status
+
+- **Status:** Approved and reconciled.
+- **Solution relationship:** The Patient API contract and the API Documentation Sync
+  workflow are related parts of one solution. The sync workflow is the
+  documentation and pull-request validation mechanism; the Patient API is the
+  concrete API contract consumed or documented by that mechanism.
+
+## Source reference
+
+- **Source system:** EPAM Knowledge Base (Confluence)
+- **Source page title:** Automated API Documentation Synchronization
+- **Source page ID:** `3024974607`
+- **Source URL:** https://kb.epam.com/spaces/~jegatheshsakthivel_arunachalam@epam.com/pages/3024974607/Automated+API+Documentation+Synchronization
+- **Retrieval date:** 2026-12-07
+- **Source version observed:** 1
+- **Human approval:** Reconciled requirements approved 2026-12-07.
+
 ## 1. Purpose and scope
 
 As a software developer, pull-request changes to application endpoints or
@@ -272,3 +290,77 @@ The workflow never commits candidate Markdown to the pull-request branch.
 - Inline PR diff rendering.
 - Automatic infrastructure deployment for preview environments.
 - A hard overall CI job timeout.
+
+## 11. Patient API contract
+
+This section is the traceable Patient API contract from EPAM Confluence page
+`3024974607`, “Automated API Documentation Synchronization”. It is additive to
+the existing API Documentation Sync requirements.
+
+### 11.1 Confirmed API contract requirements
+
+- **PAC-FR-01 — API specification version:** The documented API is OpenAPI
+  `3.1.0`.
+- **PAC-FR-02 — Health operation:** `GET /health` is a confirmed operation.
+  It has a `200` response with description `OK`. The source does not document
+  parameters, request body, response headers, or a response schema.
+- **PAC-FR-03 — Patient list operation:** `GET /patients` is a confirmed
+  operation with summary `List patients`. It has a `200` response with
+  description `Patient list`, media type `application/json`, and an array
+  response whose items reference the `Patient` schema.
+- **PAC-FR-04 — Patient schema:** The `Patient` schema is an object containing:
+  - `patient_id` — integer;
+  - `first_name` — string;
+  - `email` — string;
+  - `phone` — string.
+- **PAC-FR-05 — Authentication:** The Patient API contract specifies no
+  authentication. This does not remove the API Documentation Sync application's
+  capability to support other authentication modes when separately configured.
+- **PAC-FR-06 — Validation:** No additional patient data validation rules are
+  confirmed beyond the documented field names and types.
+- **PAC-FR-07 — Collection behavior:** `/patients` has no confirmed pagination,
+  filtering, or sorting behavior.
+- **PAC-FR-08 — Missing facts:** Unresolved Patient API facts must remain
+  `Not Found`; they must not be inferred.
+
+### 11.2 Patient API acceptance criteria
+
+- **PAC-AC-01:** The generated API reference identifies OpenAPI `3.1.0`.
+- **PAC-AC-02:** The generated API reference includes `GET /health` and
+  `GET /patients`.
+- **PAC-AC-03:** `GET /health` shows status `200`, description `OK`, and
+  `Not Found` for facts the source does not document.
+- **PAC-AC-04:** `GET /patients` shows status `200`, description `Patient
+  list`, media type `application/json`, and an array response.
+- **PAC-AC-05:** The `Patient` schema includes `patient_id`, `first_name`,
+  `email`, and `phone` with their confirmed types.
+- **PAC-AC-06:** The API contract does not add authentication, pagination,
+  filtering, sorting, or patient validation rules that are not confirmed.
+
+### 11.3 Patient API assumptions
+
+- The source's `GET /health` and `GET /patients` operations describe API
+  reference facts, not implementation-specific runtime behavior.
+- The displayed success responses and Patient fields are the current confirmed
+  contract.
+- Standard 4xx/5xx handling may be required by the solution, but no exact
+  Patient API response contract is confirmed.
+
+### 11.4 Unresolved Patient API questions
+
+- Exact 4xx/5xx status codes for `GET /health` and `GET /patients`.
+- Exact error response schemas and response bodies.
+- Authentication behavior remains out of scope for the Patient API contract
+  unless the source is clarified; no authentication is the confirmed setting.
+- Patient API business rules and workflows.
+- Rules or constraints for patient fields beyond the confirmed names and types.
+
+## 12. Reconciled approval status
+
+- Existing API Documentation Sync requirements are preserved as the solution
+  workflow and are the governing requirements for pull-request documentation
+  synchronization.
+- The Patient API contract in section 11 is additive and traceable to EPAM
+  Confluence page `3024974607`.
+- The exact 4xx/5xx response details and patient business rules/workflows remain
+  unresolved and must not be invented.

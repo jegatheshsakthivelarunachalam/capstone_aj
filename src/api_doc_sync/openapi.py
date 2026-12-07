@@ -151,6 +151,12 @@ class OpenAPIFetcher:
             raise FetchError("OpenAPI URL must be absolute.")
         if parsed.username or parsed.password or parsed.fragment:
             raise FetchError("OpenAPI URL must not contain credentials or fragments.")
+        host = (parsed.hostname or "").lower()
+        if auth.mode != "none" and (
+            host in {"localhost", "127.0.0.1", "::1"}
+            or host.endswith(".localhost")
+        ):
+            raise FetchError("Credentials cannot be sent to a local PR application.")
 
         adapter = AuthenticationAdapter(auth, self.environ)
         auth_result = (

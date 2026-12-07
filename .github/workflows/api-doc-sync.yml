@@ -1,4 +1,3 @@
-
 name: API Documentation Sync
 
 on:
@@ -20,17 +19,25 @@ permissions:
   contents: read
 
 jobs:
-  fetch-openapi:
-    name: Fetch OpenAPI from PR application
+  api-doc-sync:
+    name: Fetch and analyze API documentation
     runs-on: windows-latest
     permissions:
       contents: read
 
     steps:
-      - name: Checkout trusted API sync engine
+      - name: Checkout protected API sync engine
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Checkout pull-request base documentation
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.event.pull_request.base.repo.full_name }}
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
           persist-credentials: false
 
       - name: Checkout pull-request application
@@ -46,95 +53,32 @@ jobs:
         with:
           python-version: "3.14"
 
-      - name: Install trusted dependencies and engine
+      - name: Install protected dependencies and engine
         run: |
           python -m pip install -r requirements.txt
           python -m pip install -e .
 
-      - name: Start PR application and fetch OpenAPI
-        shell: pwsh
-        env:
-          PYTHONPATH: ${{ github.workspace }}/src
-        run: |
-          New-Item -ItemType Directory -Force -Path build | Out-Null
-          python -m api_doc_sync.fetch_artifact `
-            --config pr-app/.github/doc-sync.yml `
-            --app-root pr-app `
-            --output build/openapi.json
-
-      - name: Upload OpenAPI artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: openapi-spec
-          path: build/openapi.json
-          retention-days: 1
-          if-no-files-found: error
-
-  analyze-docs:
-    name: Analyze documentation drift
-    runs-on: windows-latest
-    needs: fetch-openapi
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout trusted API sync engine
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: false
-
-      - name: Checkout pull-request base documentation
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ github.event.pull_request.base.repo.full_name }}
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: baseline
-          persist-credentials: false
-
-      - name: Checkout pull-request documentation
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.sha }}
-          path: pr-app
-          persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.14"
-
-      - name: Install trusted dependencies and engine
-        run: |
-          python -m pip install -r requirements.txt
-          python -m pip install -e .
-
-      - name: Download validated OpenAPI artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: openapi-spec
-          path: build/openapi
-
-      - name: Generate documentation and check drift
+      - name: Fetch and analyze in the read-only job
         shell: pwsh
         env:
           PYTHONPATH: ${{ github.workspace }}/src
         run: |
           New-Item -ItemType Directory -Force -Path build | Out-Null
           python -m api_doc_sync `
-            --config .github/doc-sync.yml `
-            --app-root pr-app `
-            --baseline-root baseline `
-            --openapi-file build/openapi/openapi.json `
-            --report build/api-doc-sync-report.json `
-            --patch build/docs-api.patch
+            --config "pr-app/.github/doc-sync.yml" `
+            --protected-config ".github/doc-sync.yml" `
+            --app-root "pr-app" `
+            --baseline-root "baseline" `
+            --report "build/api-doc-sync-report.json" `
+            --patch "build/docs-api.patch"
 
-      - name: Upload drift report and patch
+      - name: Upload sanitized report and patch
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: api-doc-sync-report
-          path: build/
+          path: |
+            build/api-doc-sync-report.json
+            build/docs-api.patch
           retention-days: 5
           if-no-files-found: warn

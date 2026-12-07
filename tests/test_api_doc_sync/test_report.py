@@ -9,6 +9,7 @@ from src.api_doc_sync.github_report import (
     build_unified_diff,
     write_patch,
     write_patch_text,
+    write_safe_patch_text,
     write_report_json,
 )
 from src.api_doc_sync.errors import ArtifactError
@@ -143,6 +144,26 @@ class GitHubReportTests(unittest.TestCase):
             written = write_patch(str(path), report)
             self.assertTrue(Path(written).exists())
             self.assertNotIn("secret", path.read_text(encoding="utf-8"))
+
+    def test_raw_openapi_patch_is_withheld(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "docs-api.patch"
+            written = write_safe_patch_text(
+                str(path),
+                '{"openapi":"3.1.0","paths":{}}',
+            )
+            self.assertEqual(written, "")
+            self.assertFalse(path.exists())
+
+    def test_authorization_patch_is_withheld(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "docs-api.patch"
+            written = write_safe_patch_text(
+                str(path),
+                "Authorization: Bearer raw-token",
+            )
+            self.assertEqual(written, "")
+            self.assertFalse(path.exists())
 
     def test_report_write_failure_is_artifact_error(self):
         with mock.patch(

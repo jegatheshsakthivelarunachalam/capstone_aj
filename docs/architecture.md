@@ -1,6 +1,6 @@
 # Architecture: Automated API Documentation Sync
 
-## 1. Purpose
+## 1. Purpose and scope
 
 This architecture implements the approved requirements in
 [requirements.md](./requirements.md). It provides a pull-request dry-run that
@@ -8,29 +8,121 @@ starts a locally running application, reads its live OpenAPI document,
 generates a candidate `docs/api.md`, detects API documentation drift, and
 reports the result without committing or pushing documentation.
 
-The design prioritizes capstone simplicity and security over enterprise
-authentication abstractions.
+The approved Patient API contract is a concrete API contract consumed by this
+documentation workflow. It does not request a new patient-service
+implementation. The requirements source is EPAM Knowledge Base page
+3024974607, “Automated API Documentation Synchronization”.
 
-## 2. Architecture principles
+The Patient API is the concrete contract documented and checked by this
+workflow; this does not establish a production Patient API service in this
+repository. The independent Technical Profile Generator remains in
+`src/doc_sync_capstone/`.
 
+## 2. Approved decisions and architecture principles
+
+- The main pull-request workflow has one read-only Windows job for fetch and
+  analysis. The protected `workflow_run` reporter remains a separate workflow.
+- Only a sanitized summary and suggested patch are uploaded. Raw OpenAPI
+  response content is not uploaded or included in artifacts.
+- Baseline drift cannot be suppressed by PR-head documentation. Baseline and
+  candidate drift are computed separately and either detected drift fails the
+  required check.
+- PR configuration supplies non-secret run settings. Protected base-branch
+  configuration controls authentication policy, secret mappings, and
+  credential-eligible destinations.
+- `tests/integration/mock_app.py` remains an additional workflow trigger; it
+  is not part of the FR-4 path list.
 - Execute PR code with read-only repository permissions.
 - Never pass secrets to PR code or command-line arguments.
 - Do not use `pull_request_target` for untrusted PR execution.
-- Keep the initial OpenAPI endpoint unauthenticated and locally reachable.
-- Do not implement enterprise authentication unless required configuration and
-  provider details are explicitly available.
+- The Patient API contract is unauthenticated. The sync tool retains its
+  separately configured authentication capabilities for other API sources.
+- Do not invent OAuth2/OIDC provider details that are not configured.
 - Use GitHub Actions and Python; avoid databases, queues, and external services.
 - Keep modules small and responsibilities separate.
 - Preserve all approved numeric limits and output filenames exactly.
 - Never silently replace or expand an approved requirement.
+- Never upload or retain the raw OpenAPI response as a workflow artifact.
 
-## 3. High-level architecture
+## 3. Current Implementation
+
+### 3.1 Applications and components
+
+The API sync application is in `src/api_doc_sync/`. Its components include
+configuration loading, application lifecycle management, OpenAPI retrieval
+and parsing, fact extraction, Markdown generation, drift calculation, and
+report/patch generation.
+
+The Technical Profile Generator is separate. It reads public GitHub
+repository metadata and selected files, then generates local Markdown. It
+does not participate in API synchronization or implement the Patient API.
+The declared runtime dependency is PyYAML; the implementation uses Python
+standard-library JSON, HTTP, process, temporary-file, and diff facilities.
+
+### 3.2 Current PR workflow
+
+The current
+[api-doc-sync.yml](../.github/workflows/api-doc-sync.yml) has two Windows jobs:
+
+1. `fetch-openapi` checks out the trusted sync engine and PR application,
+   starts the PR application, fetches and validates its OpenAPI document,
+   writes the raw response to `build/openapi.json`, and uploads it as
+   `openapi-spec` for one day.
+2. `analyze-docs` downloads that artifact, checks out the trusted engine, base
+   documentation, and PR documentation, then generates the report and patch.
+   It uploads all of `build/` as `api-doc-sync-report` for five days.
+
+The second upload can consequently contain the downloaded raw OpenAPI
+document. A separate protected
+[api-doc-sync-report.yml](../.github/workflows/api-doc-sync-report.yml)
+`workflow_run` workflow validates the report and creates or updates a
+summary-only bot comment.
+
+The current path filters include the approved FR-4 patterns and sync workflow
+files. They also include `tests/integration/mock_app.py`, an additional
+current trigger.
+
+### 3.3 Current configuration, authentication, and drift behavior
+
+The fetch job reads `pr-app/.github/doc-sync.yml`; the normal analysis path
+reads `.github/doc-sync.yml` from the trusted-engine checkout. Fetch and
+analysis can therefore use different configurations.
+
+`src/api_doc_sync/config.py` supports no-auth, Bearer, Basic, API-key, and
+OAuth2 client-credentials modes. The workflow does not wire credentials or
+OIDC into the fetch path, and `src/api_doc_sync/fetch_artifact.py` supplies an
+empty environment mapping to the fetcher. A credential sent to an OpenAPI
+endpoint served by PR-controlled code would nevertheless be received by that
+code.
+
+`src/api_doc_sync/cli.py` computes baseline drift (live API versus base-commit
+docs) and candidate drift (live API versus PR-head docs). The current exit
+result is based on candidate drift; baseline drift is report-only, so
+base-only drift can pass.
+
+The Patient API appears in
+[mock_app.py](../tests/integration/mock_app.py), a test fixture, not a
+production service implementation.
+
+## 4. Identified Gaps
+
+| Gap | Current condition | Required architecture alignment |
+|---|---|---|
+| Raw OpenAPI exposure | The fetch job uploads `build/openapi.json`; the analysis job uploads all of `build/`. | Process the response within one job and upload only the sanitized report and patch. |
+| Split workflow data handoff | Raw data is transferred between jobs as an artifact. | Combine fetch and analysis in one read-only PR job. |
+| Drift gate | Candidate drift controls the current exit result; base-only drift can pass. The protected reporter also validates aggregate `has_drift` against `candidate_has_drift`, so it cannot represent baseline-only drift as the aggregate result. | Apply the approved baseline rule in section 8; report baseline and candidate results separately and validate aggregate drift as their logical OR. |
+| Configuration mismatch | The two jobs may read different `.github/doc-sync.yml` files. | Use one validated effective configuration and separate PR settings from protected auth policy. |
+| Credential boundary | Auth modes exist but workflow credentials are not wired; sending credentials to the PR app would expose them to PR-controlled code. | Permit credentials only for a trusted destination using protected policy; fail closed otherwise. |
+| Patient API status | Confirmed operations and schema are in a mock fixture, not a production Patient service. | Treat the Patient API as test/mock contract data only. |
+| Patient error/workflow details | Only confirmed success responses are documented. | Preserve exact 4xx/5xx contracts and patient business rules/workflows as unresolved. |
+
+## 5. Proposed Target Architecture
 
 ```mermaid
 flowchart LR
-    PR[Pull Request] --> WF[Read-only Pull Request Workflow]
+    PR[Pull Request] --> WF[Single read-only Windows sync job]
 
-    subgraph ReadOnlyBuild[Read-only Build Job]
+    subgraph ReadOnlyBuild[Fetch and analysis in one job]
         WF --> CFG[Configuration Loader]
         CFG --> LIFE[Application Lifecycle]
         LIFE --> APP[Local Application]
@@ -40,44 +132,51 @@ flowchart LR
         VAL --> REF[Local $ref Resolver]
         REF --> MODEL[Canonical JSON Fact Model]
         MODEL --> MD[Markdown Generator]
-        MD --> CAND[Candidate docs/api.md]
-        BASE[Committed docs/api.md] --> DRIFT[Semantic Drift Engine]
-        CAND --> DRIFT
+        MD --> DRIFT[Semantic Drift Engine]
+        BASE[Base-commit docs/api.md] --> DRIFT
+        CANDIDATE[PR-head docs/api.md] --> DRIFT
     end
 
     DRIFT --> DIFF[Sanitized Unified Diff and Summary]
-    DIFF --> ART[Five-day GitHub Artifact]
+    DIFF --> ART[Five-day report and patch artifact]
     WF -->|workflow_run completed| REPORT[Protected Default-Branch Reporter]
-    ART -->|validated summary data| REPORT
+    ART -->|validated summary data only| REPORT
     REPORT --> COMMENT[Summary-only PR Comment]
     DIFF --> CHECK[PR Check Result]
 ```
 
-GitHub Actions is the workflow coordinator. Python components perform process
-startup, OpenAPI fetch and validation, fact extraction, Markdown generation,
-and drift detection. The reporting component is isolated from secret-bearing
-configuration and raw OpenAPI content.
+The single read-only PR job starts the application, fetches and processes its
+live OpenAPI document, compares generated facts with base and PR-head
+documentation, and emits only a sanitized report and patch. The raw OpenAPI
+response remains in the job's temporary processing context and is not uploaded
+as an artifact. The protected reporting component is isolated from PR code,
+secret-bearing configuration, and raw OpenAPI content.
 
-## 4. Security and trust boundaries
+## 6. Security and trust boundaries
 
-### 4.1 Fork pull requests
+### 6.1 Fork pull requests
 
 The workflow uses the `pull_request` event, never `pull_request_target`.
 
 - A fork pull request does not receive repository secrets.
 - The workflow does not grant PR code access to pull-request write permissions.
-- Repository secrets and OIDC credentials are excluded from fork and build jobs
-  unless GitHub's event model can guarantee a trusted base-branch context.
+- Secret values and OIDC credentials are never exposed to PR-controlled code.
+- A credentialed fetch is allowed only when protected policy establishes a
+  trusted destination and keeps the credential unavailable to PR code. If
+  that isolation cannot be guaranteed, the workflow fails closed.
+- The workflow does not grant OIDC access to untrusted PR code.
 - An unauthenticated local OpenAPI endpoint is the supported capstone mode.
 - If authentication is required but secrets are unavailable, the workflow
   fails clearly; it does not run a guessed token flow.
 
 The PR build job is read-only at the repository boundary. It sets
 `contents: read`, checks out the sync engine from the protected default branch,
-the baseline from the PR base commit, and the application from the PR head. It
-does not persist checkout credentials or grant PR-write permissions.
-Application startup must be treated as execution of untrusted pull-request
-code.
+the baseline from the PR base commit, and the application and its
+`.github/doc-sync.yml` from the PR head into separate paths. These checkouts
+are used in the same job; the raw OpenAPI response is not transferred through
+a GitHub artifact. The job does not persist checkout credentials or grant
+PR-write permissions. Application startup must be treated as execution of
+untrusted pull-request code.
 
 Commenting is isolated in `api-doc-sync-report.yml`, a `workflow_run` workflow
 loaded from the protected default branch. It does not check out or execute PR
@@ -89,18 +188,36 @@ read-only API Documentation Sync check and require review for changes to
 `.github/workflows/api-doc-sync.yml`, because the PR workflow can be modified
 by the PR author and the reporter is informational.
 
-### 4.2 Secrets
+### 6.2 Trusted configuration and secrets
 
 - Repository secrets and OIDC values are never passed to `startup_command`.
 - Credentials are not included in environment variables exported to all process
   descendants.
 - Credentials are not passed through command-line arguments.
-- A future credential adapter may keep a value only in HTTP request memory.
+- PR configuration supplies non-secret run settings. Protected base-branch
+  configuration governs auth mode, secret-name mappings, OAuth2 settings, and
+  destinations permitted to receive credentials. PR changes cannot broaden
+  or redirect credential access.
+- The authentication adapter may use credentials only when preparing a
+  request to a trusted destination. A credentialed request to the PR
+  application or its local endpoint is rejected; the Patient API mock uses
+  `auth.mode: none`.
+- The current workflow does not wire credentials or OIDC into the fetch path.
+  Until a protected credential context is available, a required credential
+  results in a sanitized failure rather than an anonymous fallback.
+- OAuth2 client-credentials support requires explicit provider configuration.
+  OIDC is a credential source, not an implicit token endpoint, audience, or
+  identity configuration.
+- OIDC provider-specific values and the trusted execution context are not
+  inferred here. An untrusted PR process must not receive OIDC credentials.
+- Redirects must not cause credentials to be sent outside the protected
+  destination policy.
 - Raw OpenAPI response bodies and authorization headers are not logged.
 - Generated Markdown, unified diffs, PR comments, and workflow logs pass a
   redaction and allowlisted-output boundary.
+- Raw OpenAPI response bodies are not uploaded or included in artifacts.
 
-### 4.3 PR reporting
+### 6.3 PR reporting
 
 PR comments require `issues: write` and `pull-requests: write`. These
 permissions are held only by the protected `workflow_run` reporter, not by the
@@ -122,9 +239,9 @@ The reporter must therefore:
 The reporter must not receive repository secrets, raw OpenAPI response content,
 or a PR-controlled startup process environment.
 
-## 5. Component design
+## 7. Component design
 
-### 5.1 GitHub Actions workflow
+### 7.1 GitHub Actions workflow
 
 The workflow is activated for pull requests matching the approved path filters:
 
@@ -138,22 +255,31 @@ The workflow is activated for pull requests matching the approved path filters:
 - `requirements.txt`
 - `.github/workflows/api-doc-sync.yml`
 - `.github/workflows/api-doc-sync-report.yml`
+- `tests/integration/mock_app.py` (additional trigger)
 
 Responsibilities:
 
 - check out the protected default-branch sync engine, PR base documentation,
-  and PR application separately;
+  and PR application separately within the single read-only job;
 - configure read-only build permissions;
-- load non-secret configuration and environment overrides;
+- load one validated effective configuration; use PR configuration only for
+  non-secret run settings and protected base-branch configuration for
+  credential policy;
 - start the application;
-- run the Python pipeline;
+- fetch and process the live OpenAPI document in the same job;
 - fail on drift;
-- upload the bounded report/patch artifact for 5 days for the protected
-  reporter.
+- upload only the sanitized report and suggested patch for 5 days for the
+  protected reporter, using an explicit file allowlist rather than all of
+  `build/`.
 
-The workflow never commits or pushes `docs/api.md`.
+The workflow never commits or pushes `docs/api.md`. It must not upload the raw
+OpenAPI response as an intermediate artifact. The artifact contains only the
+bounded summary and sanitized patch; it excludes the raw specification,
+candidate Markdown, canonical model, and unbounded logs. If a patch cannot be
+sanitized without becoming misleading, withhold it and report a safe failure
+instead of uploading sensitive or misleading content.
 
-### 5.2 Configuration loader
+### 7.2 Configuration loader
 
 The loader reads `.github/doc-sync.yml` and validates:
 
@@ -165,7 +291,14 @@ The loader reads `.github/doc-sync.yml` and validates:
 - optional environment-variable overrides;
 - optional authentication mapping.
 
-The initial configuration contract should contain no credential values.
+The configuration contains no credential values; it may contain only
+environment-variable or secret-name references in the approved mapping.
+Non-secret PR settings are validated once and shared by readiness, retrieval,
+generation, and output-path handling. Protected base-branch configuration is
+the authority for authentication policy and credential-eligible destinations.
+PR settings cannot change those protected values.
+The workflow reads non-secret run settings from the PR version and reads the
+credential policy and secret mapping from the protected base-branch version.
 
 ```yaml
 startup_command: "application-specific command"
@@ -176,7 +309,7 @@ output_path: "docs/api.md"
 Environment overrides may replace non-secret configuration. Secret mapping is
 not required for the initial unauthenticated implementation.
 
-### 5.3 Application lifecycle
+### 7.3 Application lifecycle
 
 The lifecycle component starts `startup_command` with the configured shell and
 starts readiness polling.
@@ -202,7 +335,7 @@ the application.
 Process output is truncated and filtered. The component does not print secret
 values or raw endpoint content.
 
-### 5.4 OpenAPI fetcher
+### 7.4 OpenAPI fetcher
 
 The fetcher:
 
@@ -226,17 +359,22 @@ adapter with explicit modes:
 - `oauth2_client_credentials`: token endpoint, client identity, and scope,
   obtained from trusted repository secrets or OIDC only.
 
-The standard secret-name mapping is stored in `.github/doc-sync.yml`.
-Credential values are stored only in runner secret/environment context, never
-in PR-controlled startup commands or command-line arguments. OAuth2/OIDC
-provider-specific values must be explicitly configured; the architecture does
-not invent a token endpoint or audience.
+The standard secret-name mapping is read from protected base-branch
+configuration. Credential values are supplied only to the fetch component in
+the approved secrets/OIDC context, never to the PR-controlled startup command
+or command-line arguments. Authenticated requests are permitted only to the
+protected destination policy; credentials are never sent to the PR app.
+OAuth2/OIDC provider-specific values must be explicitly configured; the
+architecture does not invent a token endpoint, audience, identity, or OIDC
+execution context.
 
-For fork pull requests, no repository credential is available. If the selected
-authentication mode requires a secret, the workflow fails with a sanitized
-configuration/authentication error instead of running an anonymous fallback.
+For fork pull requests, no repository credential is available. If a
+credentialed request cannot run in an approved trusted context, the workflow
+fails with a sanitized configuration/authentication error instead of running
+an anonymous fallback. The Patient API specifically uses `none`
+authentication.
 
-### 5.5 OpenAPI validator and extractor
+### 7.5 OpenAPI validator and extractor
 
 The validator accepts OpenAPI 3.0 and 3.1 JSON/YAML.
 
@@ -263,10 +401,12 @@ The extractor returns:
 - response status;
 - response schema.
 
-Summary and description text are outside the approved documentation field set
-and are not included as required output facts.
+Operation summaries are included when present. Missing summary, parameters,
+request body, headers, response facts, and schemas are represented as
+`Not Found` where required. Descriptions are retained as source facts when
+present and escaped/redacted before rendering.
 
-### 5.6 Local reference resolver
+### 7.6 Local reference resolver
 
 The resolver:
 
@@ -277,7 +417,7 @@ The resolver:
 - detects circular references;
 - stops before recursive expansion or exponential growth.
 
-### 5.7 Canonical JSON fact model
+### 7.7 Canonical JSON fact model
 
 The canonical model is an internal Python dataclass/dictionary. It represents
 supported facts and explicit expected/invalid/unresolved missing facts. It is used for:
@@ -288,7 +428,9 @@ supported facts and explicit expected/invalid/unresolved missing facts. It is us
 - missing-fact reporting.
 
 No separate JSON repository artifact is required or proposed. `docs/api.md`
-remains the only documentation output file.
+remains the only committed API documentation output. Sanitized summary and
+patch files are temporary workflow artifacts; the raw OpenAPI response is
+never uploaded.
 
 The Markdown document embeds deterministic HTML-comment metadata for the
 canonical fact model. The metadata is generated from the same canonical model
@@ -313,7 +455,7 @@ The model is illustrative:
 
 No JSON schema is committed as an additional artifact.
 
-### 5.8 Markdown generator
+### 7.8 Markdown generator
 
 The Markdown generator:
 
@@ -328,11 +470,11 @@ The Markdown generator:
 It does not invent a summary, description, example, authentication detail,
 schema name, or runtime fact.
 
-### 5.9 Drift engine
+### 7.9 Drift engine
 
 The drift engine:
 
-- reads committed `docs/api.md`;
+- reads committed `docs/api.md` from the pull request's base commit;
 - generates a normalized candidate fact model;
 - compares only supported API facts;
 - ignores whitespace and formatting-only differences;
@@ -340,19 +482,40 @@ The drift engine:
 - distinguishes changed facts from missing facts;
 - produces a unified diff and summary counts.
 
+Baseline drift is the difference between live generated facts and
+`docs/api.md` at the PR base commit. Candidate drift is the difference between
+live generated facts and `docs/api.md` at the PR head. The two comparisons are
+reported separately. A candidate documentation update cannot suppress
+baseline drift, and candidate drift cannot be hidden by a matching baseline.
+
+The required check fails when either comparison detects drift, when either
+required document is missing, or when required facts remain missing:
+
+| Baseline drift | Candidate drift | Required check |
+|---|---|---|
+| No | No | Pass if required documents and facts are present |
+| Yes | No | Fail; candidate documentation does not suppress baseline drift |
+| No | Yes | Fail; PR-head documentation is inconsistent with live facts |
+| Yes | Yes | Fail |
+
+This is the approved strict-baseline interpretation. Its consequence is that a
+PR may remain failing when it updates candidate documentation but the
+base-commit documentation is still stale. The unified diff is generated
+against the base-commit documentation for manual application.
+
 Before canonical serialization, Markdown generation, unified-diff generation,
 temp artifacts, logs, and PR reporting, redaction is applied consistently.
 Candidate and baseline text may contain secret-like descriptions or schema
 values; these values must be redacted before they reach any diff or report
-artifact.
+artifact. The diff is an explicitly requested generated documentation patch,
+not a raw response dump.
 
-Missing `docs/api.md` is an explicit validation failure because an approved
-baseline is required. The workflow emits a sanitized failure summary and, if
-candidate generation completes successfully, creates a full replacement patch.
-Missing fields within an existing baseline are compared according to the same
-canonical fact representation.
+Missing base or PR-head `docs/api.md` is an explicit validation failure. The
+workflow emits a sanitized failure summary and, if candidate generation
+completes successfully, creates a replacement patch. Missing fields within
+either document are compared using the same canonical fact representation.
 
-### 5.10 GitHub reporting
+### 7.10 GitHub reporting
 
 The protected workflow-run reporting component:
 
@@ -361,38 +524,44 @@ The protected workflow-run reporting component:
 - includes only status, changed-fact group counts, path/schema/missing-fact
   counts, and links;
 - validates the downloaded summary artifact's size, fields, and count ranges;
+- accepts only the sanitized summary fields; the patch is linked as an
+  artifact and is never embedded in the comment;
 - does not check out or execute pull-request files or artifact content;
 - links to the unified-diff artifact retained for 5 days;
 - reports the originating workflow result without changing its check status;
 - does not commit or push Markdown.
 
-If the GitHub comment API is unavailable, the reporter fails visibly. The
-original read-only workflow result and artifact remain available.
+If the GitHub comment API is unavailable, the reporter workflow reports that
+failure visibly. It cannot change the result of the original required
+read-only sync check, whose pass/fail result is based on the approved baseline
+and candidate comparisons. The report's aggregate drift status is true when
+either comparison detects drift, and the reporter schema must validate that
+relationship.
 
-## 6. Technology selection
+## 8. Technology selection
 
 | Technology | Responsibility | Rationale |
 |---|---|---|
 | Python 3.10+ | CLI, parsing, generation, process control | Existing repository runtime and a small capstone implementation |
-| Python standard library | JSON, subprocess, HTTP base utilities, temp files, unittest | Minimizes dependencies |
+| Python standard library | JSON, `urllib` HTTP, subprocess, temp files, diff generation | Existing implementation; minimizes dependencies |
 | `PyYAML` | YAML OpenAPI parsing | Required for JSON and YAML format support |
-| `jsonschema` | Structural validation | Avoids bespoke OpenAPI root validation |
-| `requests` | HTTP fetch and retry/timeout handling | Simple, mature HTTP API |
 | `unittest` | Unit and security tests | Repository convention |
 | GitHub Actions | PR trigger, runner, artifact, checks, protected summary reporter | Approved CI/CD platform |
 
-`jsonschema`, `PyYAML`, and `requests` are implementation dependencies. They
-do not introduce a database or external service.
+The current `pyproject.toml` declares PyYAML as the runtime dependency. The
+implementation uses Python standard-library JSON/HTTP/process facilities and
+does not currently declare `jsonschema` or `requests`; this architecture does
+not add either dependency.
 
 Enterprise SDK or framework authentication libraries are not required for the
 initial implementation.
 
-## 7. Package and source boundaries
+## 9. Package and source boundaries
 
 Existing Technical Profile code remains in `src/doc_sync_capstone/` and is not
 deleted or replaced.
 
-The API synchronization implementation will use a separate
+The API synchronization implementation uses a separate
 `src/api_doc_sync/` package:
 
 - `config.py`;
@@ -405,23 +574,19 @@ The API synchronization implementation will use a separate
 The existing Technical Profile and new API synchronization entry points retain
 separate responsibilities and output models.
 
-## 8. Runner selection
+The Technical Profile Generator remains an independent CLI flow: it reads
+public GitHub repository metadata and selected files, sanitizes and summarizes
+the evidence, and produces local Markdown. It does not execute repository
+code, publish to Confluence, or participate in the Patient API sync workflow.
 
-The approved requirements specify `windows-latest` in FR-5 and the NFR CI
-section.
+## 10. Runner selection
 
-Therefore, the architecture retains `windows-latest` for the implementation
-baseline. This document does not silently change the requirement.
+The approved requirements specify `windows-latest` for the API sync PR
+application job. This architecture retains that runner and does not propose a
+runner change. The protected `workflow_run` reporter may use its separately
+configured runner; it does not start the application.
 
-An `ubuntu-latest` runner would be simpler for this Python/HTTP workflow and
-is more suitable in many cases. It may only replace `windows-latest` after
-requirements.md is updated and the PR approval explicitly changes FR-5 and the
-NFR CI runner requirement.
-
-The existing unit-test workflow uses `ubuntu-latest` as a Python test matrix,
-but that workflow does not establish the API synchronization runner.
-
-## 9. Pull-request data flow
+## 11. Pull-request data flow
 
 ```mermaid
 sequenceDiagram
@@ -429,30 +594,30 @@ sequenceDiagram
     participant PR as Pull Request
     participant GHA as Read-only PR Workflow
     participant App as Local Application
-    participant Fetch as OpenAPI Fetcher
-    participant Core as Python Pipeline
-    participant Base as docs/api.md
+    participant Core as Python Sync Pipeline
+    participant Base as Base docs/api.md
+    participant Candidate as PR docs/api.md
     participant GitHub as PR APIs
     participant Reporter as Protected workflow_run Reporter
 
     Developer->>PR: Push or update PR
     PR->>GHA: Trigger matching changed-file workflow
-    GHA->>GHA: Check out PR code with read-only repository permissions
-    GHA->>GHA: Load only non-secret configuration
+    GHA->>GHA: Check out trusted engine, PR app/config, and base docs separately
+    GHA->>GHA: Load PR run settings and protected auth policy
     GHA->>App: Start startup_command
     GHA->>App: Poll health or OpenAPI endpoint for 5 minutes
     alt Application ready
-        GHA->>Fetch: Fetch absolute OpenAPI URL
-        Fetch->>Fetch: Apply up to four attempts
-        Fetch->>Core: Return bounded JSON/YAML document
+        App->>Core: Serve live OpenAPI document at absolute URL
+        Core->>Core: Fetch bounded document (up to four attempts)
         Core->>Core: Validate and extract supported facts
         Core->>Core: Resolve local refs up to depth 6
-        Core->>Core: Create candidate Markdown in temp storage
-        Core->>Base: Read committed docs/api.md
-        Core->>Core: Compare canonical facts
+        Core->>Core: Render candidate Markdown in temporary processing context
+        Core->>Base: Read base-commit docs/api.md
+        Core->>Candidate: Read PR-head docs/api.md
+        Core->>Core: Compare baseline and candidate facts separately
         alt Drift
-            Core->>GHA: Return summary and unified diff
-            GHA->>GitHub: Upload report and patch for 5 days
+            Core->>GHA: Return sanitized summary and unified diff
+            GHA->>GitHub: Upload only report and patch for 5 days
             GHA->>GitHub: Fail PR check
             GHA->>Reporter: workflow_run completed
             Reporter->>Reporter: Validate size-limited summary artifact
@@ -469,19 +634,23 @@ sequenceDiagram
     GHA->>App: Stop process and clean temp storage
 ```
 
+The raw OpenAPI response is processed within the read-only build job; it is not
+uploaded as an artifact or passed to the reporter. Only a sanitized summary
+and suggested patch cross the reporter boundary.
+
 API changes become documentation through this flow:
 
 1. The PR changes application code/configuration.
 2. The path filter starts the workflow.
-3. The workflow starts the PR application.
+3. The workflow starts the PR application without credentials.
 4. The live OpenAPI document is fetched.
 5. Supported facts are normalized.
 6. Candidate `docs/api.md` is generated.
-7. Committed `docs/api.md` is compared fact-by-fact.
+7. Base-commit and PR-head `docs/api.md` are compared fact-by-fact.
 8. Drift produces a failing check and patch artifact.
 9. The developer manually applies the suggested patch.
 
-## 10. Error handling
+## 12. Error handling
 
 | Failure | Response | Result |
 |---|---|---|
@@ -501,7 +670,7 @@ API changes become documentation through this flow:
 | More than 500 schemas | Fail closed | Fail |
 | Markdown exceeds 5 MB/50,000 lines | Reject candidate | Fail |
 | Artifact upload failure | Generic upload error | Fail |
-| PR comment denied | Skip comment and retain artifact/check | Pass/fail based on drift |
+| PR comment denied/API unavailable | Reporter workflow reports the failure; original check remains unchanged | Required check result remains based on baseline and candidate drift |
 | Unexpected generation/write failure | Sanitized error and nonzero result | Fail |
 
 Logs emit sanitized stage identifiers and meaningful error codes for
@@ -509,7 +678,7 @@ Logs emit sanitized stage identifiers and meaningful error codes for
 `artifact`, and `report`. Raw process output, OpenAPI response bodies,
 authorization headers, and credential values are not included.
 
-## 11. Reproducibility and temp-file safety
+## 13. Reproducibility and temp-file safety
 
 - Use a unique temp directory per workflow run.
 - Store candidate Markdown, normalized facts, bounded logs, and unified diff
@@ -520,9 +689,9 @@ authorization headers, and credential values are not included.
 - Ensure identical input/configuration produces identical candidate Markdown.
 - Do not include timestamps or runner-specific values in generated Markdown.
 
-## 12. Testing architecture
+## 14. Testing architecture
 
-### 11.1 Mandatory unit tests
+### 14.1 Mandatory unit tests
 
 `unittest` tests cover:
 
@@ -536,9 +705,11 @@ authorization headers, and credential values are not included.
 - 10 MB, 500-path, 500-schema, 5 MB, and 50,000-line limits;
 - semantic drift and missing-fact counts;
 - unified diff and summary counts;
-- secret redaction.
+- secret redaction;
+- Patient API contract facts and the unauthenticated API configuration;
+- baseline and candidate drift failure semantics, including the four result combinations.
 
-### 11.2 GitHub Actions smoke test
+### 14.2 GitHub Actions smoke test
 
 The workflow smoke test verifies:
 
@@ -546,14 +717,18 @@ The workflow smoke test verifies:
 - read-only PR permissions and protected workflow-run reporter permissions;
 - read-only build permissions;
 - no secret exposure to fork PR code;
+- no credentials sent to the PR application;
+- protected auth configuration cannot be overridden by PR configuration;
 - Windows runner selection;
 - startup and cleanup;
 - unauthenticated local OpenAPI fetch;
 - drift pass/fail;
 - protected reporter summary comment behavior;
-- patch artifact upload.
+- patch artifact upload;
+- no raw OpenAPI response artifact upload;
+- use of the base-commit `docs/api.md` as the required drift baseline.
 
-### 11.3 Mandatory security tests
+### 14.3 Mandatory security tests
 
 - credentials cannot appear in Markdown, logs, comments, or diffs;
 - authorization headers and raw response bodies are excluded;
@@ -564,7 +739,7 @@ The workflow smoke test verifies:
 
 Integration and semantic-drift tests are optional unless separately approved.
 
-## 13. Requirement traceability
+## 15. Requirement traceability
 
 | Requirement | Architecture component | Trace evidence |
 |---|---|---|
@@ -586,16 +761,25 @@ Integration and semantic-drift tests are optional unless separately approved.
 | FR-16 | Validator | Fail closed or mark invalid operation fields |
 | FR-17 | Markdown generator | Declared source order |
 | FR-18 | Security boundary | No secrets/raw bodies in outputs |
-| FR-19 | Drift engine | Committed docs/api.md baseline |
+| FR-19 | Drift engine | Compare generated facts with committed documentation; distinguish base and PR-head copies |
 | FR-20 | Drift engine | Semantic fact comparison |
-| FR-21 | Workflow/check reporting | Drift fails PR check |
+| FR-21 | Workflow/check reporting | Any detected baseline or candidate drift fails the required PR check |
 | FR-22 | GitHub reporting | One comment only when permission is available |
 | FR-23 | GitHub reporting | Workflow and artifact links |
 | FR-24 | Drift reporter | Unified-diff patch |
 | FR-25 | Artifact upload | 5-day retention |
 | FR-26 | GitHub workflow permissions | Read-only build and protected summary reporting |
+| PAC-FR-01 | Parser/extractor/model | Patient API OpenAPI version is 3.1.0 |
+| PAC-FR-02 | Patient API contract in `docs/api.md` | GET /health, 200 OK; unspecified request/response facts remain Not Found |
+| PAC-FR-03 | Patient API contract in `docs/api.md` | GET /patients, List patients, 200 Patient list, application/json array of Patient |
+| PAC-FR-04 | Canonical model and renderer | Patient schema field names and types |
+| PAC-FR-05 | Patient API configuration/contract | No authentication for the Patient API; sync tool auth modes remain independent |
+| PAC-FR-06 | Patient API contract | No additional validation behavior is assumed |
+| PAC-FR-07 | Patient API contract | No pagination, filtering, or sorting is assumed |
+| PAC-FR-08 | Extractor and renderer | Missing Patient API facts remain Not Found |
+| PAC-AC-01–06 | Workflow/API reference and focused tests | Verify version, routes, success facts, schema, and no inferred behavior |
 
-## 14. Numeric limit verification
+## 16. Numeric limit verification
 
 | Limit | Source | Handling |
 |---|---|---|
@@ -613,7 +797,7 @@ Integration and semantic-drift tests are optional unless separately approved.
 
 No proposed engineering default adds a mandatory limit.
 
-## 15. Output verification
+## 17. Output verification
 
 The approved repository output is `docs/api.md`. The architecture adds no
 committed JSON artifact, additional Markdown document, or Confluence publish
@@ -623,20 +807,70 @@ The unified diff is a workflow artifact rather than a repository file. The
 workflow may upload a patch and create a conditional PR comment. It never
 commits candidate documentation.
 
-## 16. Unresolved requirements and boundaries
+## 18. Unresolved requirements and boundaries
 
 1. **Fork PR authentication:** Fork PRs cannot receive repository secrets.
    Authenticated OpenAPI access therefore cannot be guaranteed for fork PRs.
    The workflow fails explicitly when an authenticated mode has no credential.
-2. **OAuth2/OIDC provider details:** FR-10/FR-11 are implemented as a
-   configurable auth boundary. Repository-specific token endpoint, audience,
-   subject/identity, and secret mapping values must still be supplied without
-   placing credentials in PR-controlled code or `.github/doc-sync.yml`.
-3. **Runner conflict:** requirements.md explicitly selects `windows-latest`.
-   `ubuntu-latest` is recommended for simplicity only as a future requirements
-   clarification; it is not substituted now.
-4. **PR comment guarantee:** FR-22 is preserved when permission is available.
-   Fork PR restrictions make unconditional commenting impossible.
-5. **No hard overall timeout:** No extra job timeout is introduced.
-6. **Internal JSON model:** It is not a required output artifact and will not
-   be committed.
+2. **OAuth2/OIDC provider details:** FR-10/FR-11 specify a configurable
+   authentication boundary, but workflow credential injection is not currently
+   wired. Provider-specific token endpoint, audience, identity, and secret
+   mapping values must be supplied through the approved trusted context; none
+   are inferred here.
+3. **Patient API error contract:** Standard 4xx/5xx handling may be required,
+   but exact status codes, response schemas, and bodies for the Patient API
+   remain unresolved. The API fetcher's HTTP error/retry behavior is separate
+   from this API response contract.
+4. **Patient API business behavior:** Business rules, workflows, and field
+   constraints beyond the confirmed names and types remain unresolved.
+5. **PR comment permissions:** The reporter requires the configured GitHub
+   permissions. If unavailable, it reports its own failure; it cannot change
+   the original sync check result.
+6. **No hard overall timeout:** No extra job timeout is introduced.
+7. **Internal JSON model:** It is not a required output artifact and will not
+   be committed or uploaded as the raw OpenAPI response.
+
+## 19. Patient API contract
+
+The Patient API is the API content documented and checked by the sync pipeline;
+this architecture does not create a patient-service implementation. The
+contract is sourced from EPAM Knowledge Base page 3024974607,
+“Automated API Documentation Synchronization”.
+
+| Operation/schema | Confirmed contract |
+|---|---|
+| OpenAPI | Version 3.1.0 |
+| `GET /health` | `200 OK`; parameters, request body, response headers, and response schema are not documented |
+| `GET /patients` | Summary `List patients`; `200 Patient list`; `application/json` array whose items reference `Patient`; parameters and request body are not documented |
+| `Patient` | Object with `patient_id: integer`, `first_name: string`, `email: string`, and `phone: string` |
+| Authentication | None for this Patient API |
+| Validation and list behavior | No additional validation rules, pagination, filtering, or sorting are confirmed |
+
+The sync application's general support for Bearer, Basic, API-key, and OAuth2
+client-credentials modes is independent of the Patient API's no-auth contract.
+Any unspecified fact is represented as `Not Found`, not inferred.
+
+Standard 4xx/5xx handling may be required, but exact statuses, schemas, and
+bodies are intentionally unresolved. Patient business rules, workflows, and
+further field constraints are also intentionally unresolved. The mock API in
+`tests/integration/mock_app.py` is a test fixture representing the confirmed
+OpenAPI facts; it is not evidence that a production Patient API server is
+implemented in this repository.
+
+## 20. Implementation status against target
+
+These are differences between the approved requirements/target architecture
+and the implementation reviewed for this document. They are recorded for
+architecture and implementation planning; this architecture update does not
+modify implementation files.
+
+| Gap | Current evidence | Required architectural alignment |
+|---|---|---|
+| Raw OpenAPI artifact | The current PR workflow uploads `build/openapi.json` as `openapi-spec` for one day. | Process the live response in the read-only build job and transfer only the sanitized report and patch; do not upload the raw response. |
+| Drift check result | The CLI computes baseline and candidate drift, but its exit code is based on candidate drift. A stale base baseline alone can therefore pass. The reporter currently checks aggregate `has_drift` against `candidate_has_drift`. | Fail the required check when either baseline or candidate drift is detected; report both separately and set aggregate drift to their logical OR. |
+| Authentication wiring | Config and authentication adapter types exist, but the workflow does not provide secrets/OIDC credentials; the artifact-fetch path uses an empty environment mapping. | Supply only approved mapped credentials to the fetch component in permitted contexts; do not pass them to PR application code. |
+| Declared dependencies | `pyproject.toml` declares PyYAML; `requests` and `jsonschema` are not declared and the implementation uses standard-library HTTP/JSON utilities. | Document the actual dependency set; do not imply undeclared packages are in use. |
+| Reporter failure policy | Existing architecture text gives conflicting guidance on comment API failures. | Keep reporter failure visible in its workflow while leaving the required sync-check result unchanged. |
+| Patient API authentication fact | The Patient API fixture has no security requirement, but the canonical model does not represent API security declarations. | Keep `auth.mode: none` for the Patient API and verify the source contract does not add authentication; do not infer security schemes. |
+| Patient API implementation status | Patient operations and schema are present in the integration mock fixture, not a separate production service. | Treat these as contract/test data only; do not claim a patient service has been implemented. |
+| Error-response contract | The mock and source document only the specified success responses. | Preserve that standard 4xx/5xx handling may be required without selecting exact codes or payloads. |
