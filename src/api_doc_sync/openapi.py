@@ -43,6 +43,36 @@ class AuthResult:
     headers: dict[str, str]
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def _origin(url: str) -> str:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.hostname is None:
+        return ""
+    try:
+        port = parsed.port
+    except ValueError:
+        return ""
+    host = parsed.hostname.lower()
+    if ":" in host:
+        host = f"[{host}]"
+    normalized_port = (
+        f":{port}"
+        if port is not None
+        and not (
+            parsed.scheme.lower() == "https"
+            and port == 443
+            or parsed.scheme.lower() == "http"
+            and port == 80
+        )
+        else ""
+    )
+    return f"{parsed.scheme.lower()}://{host}{normalized_port}"
+
+
 class AuthenticationAdapter:
     """Resolve approved authentication modes without exposing secret values."""
 
@@ -137,7 +167,7 @@ class OpenAPIFetcher:
         sleep: Callable[[float], None] = time.sleep,
         environ: Mapping[str, str] | None = None,
     ) -> None:
-        self.opener = opener or urllib.request.urlopen
+        self.opener = opener
         self.sleep = sleep
         self.environ = environ
 
@@ -157,10 +187,30 @@ class OpenAPIFetcher:
             or host.endswith(".localhost")
         ):
             raise FetchError("Credentials cannot be sent to a local PR application.")
+        if auth.mode != "none":
+            eligible_origins = set(auth.credential_origins)
+            if _origin(url) not in eligible_origins:
+                raise FetchError(
+                    "Credentials are not authorized for this destination."
+                )
+            if (
+                auth.mode == "oauth2_client_credentials"
+                and auth.token_url
+                and _origin(auth.token_url) not in eligible_origins
+            ):
+                raise FetchError(
+                    "Credentials are not authorized for the OAuth2 token destination."
+                )
 
         adapter = AuthenticationAdapter(auth, self.environ)
         auth_result = (
-            adapter.oauth2_headers(self.opener)
+            adapter.oauth2_headers(
+                lambda request, timeout: self._open(
+                    request,
+                    timeout,
+                    authenticated=True,
+                )
+            )
             if auth.mode == "oauth2_client_credentials"
             else adapter.headers()
         )
@@ -176,7 +226,11 @@ class OpenAPIFetcher:
                 },
             )
             try:
-                with self.opener(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
+                with self._open(
+                    request,
+                    HTTP_TIMEOUT_SECONDS,
+                    authenticated=auth.mode != "none",
+                ) as response:
                     status = getattr(response, "status", 200)
                     if status < 200 or status >= 300:
                         last_error = FetchError("OpenAPI endpoint returned an HTTP error.")
@@ -200,6 +254,22 @@ class OpenAPIFetcher:
                 self.sleep(RETRY_DELAY_SECONDS)
 
         raise FetchError("OpenAPI fetch failed after retries.") from last_error
+
+    def _open(
+        self,
+        request: urllib.request.Request,
+        timeout: float,
+        *,
+        authenticated: bool,
+    ) -> Any:
+        if self.opener is not None:
+            return self.opener(request, timeout=timeout)
+        if authenticated:
+            return urllib.request.build_opener(_NoRedirectHandler()).open(
+                request,
+                timeout=timeout,
+            )
+        return urllib.request.urlopen(request, timeout=timeout)
 
 
 def retrieve_openapi(

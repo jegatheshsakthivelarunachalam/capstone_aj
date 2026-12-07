@@ -66,7 +66,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path build | Out-Null
           python -m api_doc_sync `
             --config "pr-app/.github/doc-sync.yml" `
-            --protected-config ".github/doc-sync.yml" `
+            --protected-config (Join-Path $env:GITHUB_WORKSPACE "baseline/.github/doc-sync.yml") `
             --app-root "pr-app" `
             --baseline-root "baseline" `
             --report "build/api-doc-sync-report.json" `

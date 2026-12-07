@@ -24,6 +24,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("python -m api_doc_sync", workflow_text)
         self.assertIn("retention-days: 5", workflow_text)
         self.assertIn("github.event.repository.default_branch", workflow_text)
+        self.assertIn("tests/integration/mock_app.py", workflow_text)
         self.assertIn("github.event.pull_request.base.sha", workflow_text)
         self.assertIn("baseline", workflow_text)
         self.assertIn("github.event.pull_request.head.sha", workflow_text)
@@ -47,11 +48,41 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("--app-root", workflow_text)
         self.assertIn("--report", workflow_text)
         self.assertIn("--patch", workflow_text)
+        self.assertIn("--protected-config", workflow_text)
+        self.assertIn(
+            'Join-Path $env:GITHUB_WORKSPACE "baseline/.github/doc-sync.yml"',
+            workflow_text,
+        )
         self.assertNotIn("openapi-spec", workflow_text)
         self.assertNotIn("fetch-openapi", workflow_text)
         self.assertNotIn("analyze-docs", workflow_text)
         self.assertIn("api-doc-sync-report.json", workflow_text)
         self.assertIn("docs-api.patch", workflow_text)
+
+        trusted_checkout = next(
+            step
+            for step in build_job["steps"]
+            if step.get("name") == "Checkout protected API sync engine"
+        )
+        self.assertEqual(
+            trusted_checkout["with"]["ref"],
+            "${{ github.event.repository.default_branch }}",
+        )
+        self.assertNotIn("path", trusted_checkout["with"])
+        baseline_checkout = next(
+            step
+            for step in build_job["steps"]
+            if step.get("name") == "Checkout pull-request base documentation"
+        )
+        self.assertEqual(
+            baseline_checkout["with"]["ref"],
+            "${{ github.event.pull_request.base.sha }}",
+        )
+        self.assertEqual(baseline_checkout["with"]["path"], "baseline")
+        self.assertIn(
+            "--config \"pr-app/.github/doc-sync.yml\"",
+            workflow_text,
+        )
 
     def test_protected_workflow_run_reporter_validates_artifact_and_only_summarizes(self):
         workflow_path = WORKFLOW_DIR / "api-doc-sync-report.yml"

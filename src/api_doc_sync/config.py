@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 from dataclasses import dataclass, field
@@ -33,6 +34,7 @@ class AuthConfig:
     token_url: str | None = None
     header_name: str | None = None
     scopes: tuple[str, ...] = ()
+    credential_origins: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -212,6 +214,43 @@ def _validate_secret_reference(value: object, field_name: str) -> str:
     return value
 
 
+def _validate_credential_origin(value: object, field_name: str) -> str:
+    if not isinstance(value, str):
+        raise ConfigurationError(f"{field_name} must be an HTTPS origin.")
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        raise ConfigurationError(f"{field_name} must be an HTTPS origin.") from None
+    host = parsed.hostname
+    if (
+        parsed.scheme.lower() != "https"
+        or not host
+        or parsed.username
+        or parsed.password
+        or parsed.path not in {"", "/"}
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ConfigurationError(f"{field_name} must be an HTTPS origin.")
+    normalized_host = host.lower()
+    try:
+        is_loopback = ipaddress.ip_address(normalized_host).is_loopback
+    except ValueError:
+        is_loopback = (
+            normalized_host == "localhost"
+            or normalized_host.endswith(".localhost")
+        )
+    if is_loopback:
+        raise ConfigurationError(
+            f"{field_name} must not identify a local destination."
+        )
+    if ":" in normalized_host:
+        normalized_host = f"[{normalized_host}]"
+    normalized_port = f":{port}" if port is not None and port != 443 else ""
+    return f"https://{normalized_host}{normalized_port}"
+
+
 def _parse_auth(config: Mapping[str, object]) -> AuthConfig:
     raw_auth = config.get("auth")
     if raw_auth is None:
@@ -252,6 +291,18 @@ def _parse_auth(config: Mapping[str, object]) -> AuthConfig:
     ):
         raise ConfigurationError("auth.scopes must be a list of strings.")
     scopes = tuple(scope.strip() for scope in raw_scopes)
+    raw_credential_origins = raw_auth.get("credential_origins", [])
+    if not isinstance(raw_credential_origins, list):
+        raise ConfigurationError("auth.credential_origins must be a list.")
+    credential_origins = tuple(
+        _validate_credential_origin(
+            origin,
+            f"auth.credential_origins[{index}]",
+        )
+        for index, origin in enumerate(raw_credential_origins)
+    )
+    if len(set(credential_origins)) != len(credential_origins):
+        raise ConfigurationError("auth.credential_origins must be unique.")
 
     if mode == "none":
         if secret_names or token_url or header_name or scopes:
@@ -286,6 +337,10 @@ def _parse_auth(config: Mapping[str, object]) -> AuthConfig:
             raise ConfigurationError(
                 "OAuth2 authentication requires client_id and client_secret secret-name references.",
             )
+    if mode != "none" and not credential_origins:
+        raise ConfigurationError(
+            "Authenticated requests require protected credential_origins.",
+        )
 
     return AuthConfig(
         mode=mode,
@@ -293,6 +348,7 @@ def _parse_auth(config: Mapping[str, object]) -> AuthConfig:
         token_url=token_url,
         header_name=header_name,
         scopes=scopes,
+        credential_origins=credential_origins,
     )
 
 
@@ -366,6 +422,13 @@ def load_config(
             effective["auth"] = protected_auth
         else:
             effective["auth"] = {"mode": "none", "secret_names": {}}
+    else:
+        raw_auth = effective.get("auth")
+        raw_mode = raw_auth.get("mode", "none") if isinstance(raw_auth, dict) else "none"
+        if isinstance(raw_mode, str) and raw_mode in AUTH_MODES and raw_mode != "none":
+            raise ConfigurationError(
+                "Protected configuration is required for authenticated requests."
+            )
 
     startup_command = _require_nonempty_mapping(effective, "startup_command")
     openapi_url = _validate_absolute_url(
