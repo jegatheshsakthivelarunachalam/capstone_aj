@@ -47,8 +47,12 @@ def run(
     app_root: str | os.PathLike[str] | None = None,
     baseline_root: str | os.PathLike[str] | None = None,
     openapi_file: str | os.PathLike[str] | None = None,
+    protected_config_path: str | os.PathLike[str] | None = None,
 ) -> CliResult:
-    config = load_config(config_path)
+    config = load_config(
+        config_path,
+        protected_path=protected_config_path,
+    )
 
     with tempfile.TemporaryDirectory(prefix="api-doc-sync-") as temp_dir:
         temp = Path(temp_dir)
@@ -258,6 +262,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "the application."
         ),
     )
+    parser.add_argument(
+        "--protected-config",
+        default=None,
+        help="Trusted base-branch configuration for authentication policy.",
+    )
     return parser
 
 
@@ -270,6 +279,7 @@ def main(argv: list[str] | None = None) -> int:
             args.app_root,
             args.baseline_root,
             args.openapi_file,
+            args.protected_config,
         )
     except ApiDocSyncError as error:
         print(

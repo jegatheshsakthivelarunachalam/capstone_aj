@@ -98,7 +98,8 @@ jobs:
                     typeof parsed.candidate_has_drift === "boolean" &&
                     typeof parsed.candidate_missing === "boolean" &&
                     typeof parsed.has_drift === "boolean" &&
-                    parsed.has_drift === parsed.candidate_has_drift &&
+                    parsed.has_drift ===
+                      (parsed.baseline_has_drift || parsed.candidate_has_drift) &&
                     typeof parsed.missing_baseline === "boolean" &&
                     validStrings(parsed.changed_facts, 16, 128) &&
                     validStrings(parsed.missing_facts, 100000, 2048) &&

@@ -95,6 +95,21 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("reportInvalid = true", workflow_text)
         self.assertIn("core.setFailed", workflow_text)
 
+    def test_reporter_aggregate_drift_is_baseline_or_candidate(self):
+        workflow_text = (
+            WORKFLOW_DIR / "api-doc-sync-report.yml"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn(
+            "parsed.has_drift ===\n"
+            "                      (parsed.baseline_has_drift || parsed.candidate_has_drift)",
+            workflow_text,
+        )
+        self.assertNotIn(
+            "parsed.has_drift === parsed.candidate_has_drift",
+            workflow_text,
+        )
+
     def test_workflow_and_doc_sync_yaml_are_valid(self):
         workflow = yaml.safe_load(
             (WORKFLOW_DIR / "api-doc-sync.yml").read_text(encoding="utf-8")
