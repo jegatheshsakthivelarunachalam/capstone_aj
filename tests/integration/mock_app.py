@@ -1,3 +1,4 @@
+
 """Isolated test-only mock application for T16 readiness and OpenAPI fixtures."""
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ class MockApplication:
         openapi_document: dict[str, Any] | None = None,
         *,
         mode: str = "success",
+        demo_drift: bool = False,
     ) -> None:
         self.openapi_document = openapi_document or {
             "openapi": "3.1.0",
@@ -44,7 +46,7 @@ class MockApplication:
                             }
                         }
                     }
-                }
+                },
             },
             "components": {
                 "schemas": {
@@ -54,12 +56,24 @@ class MockApplication:
                             "patient_id": {"type": "integer"},
                             "first_name": {"type": "string"},
                             "email": {"type": "string"},
-                            "phone": {"type": "string"}
+                            "phone": {"type": "string"},
                         }
                     }
                 }
-            }
+            },
         }
+
+        if demo_drift:
+            self.openapi_document["paths"]["/appointments"] = {
+                "get": {
+                    "summary": "List appointments",
+                    "responses": {
+                        "200": {
+                            "description": "Appointment list"
+                        }
+                    },
+                }
+            }
 
         self.mode = mode
         self.server: ThreadingHTTPServer | None = None
@@ -159,8 +173,13 @@ def start_mock_application(
     openapi_document: dict[str, Any] | None = None,
     *,
     mode: str = "success",
+    demo_drift: bool = False,
 ) -> tuple[MockApplication, str]:
-    application = MockApplication(openapi_document, mode=mode)
+    application = MockApplication(
+        openapi_document,
+        mode=mode,
+        demo_drift=demo_drift,
+    )
     base_url = application.start()
     return application, base_url
 
@@ -177,9 +196,17 @@ def main() -> int:
         choices=["success", "slow", "malformed", "oversized"],
         default="success",
     )
+    parser.add_argument(
+        "--demo-drift",
+        action="store_true",
+        help="Add an appointments endpoint to demonstrate documentation drift.",
+    )
     args = parser.parse_args()
 
-    application = MockApplication(mode=args.mode)
+    application = MockApplication(
+        mode=args.mode,
+        demo_drift=args.demo_drift,
+    )
     application.server = ThreadingHTTPServer(
         ("127.0.0.1", args.port),
         application.handler,

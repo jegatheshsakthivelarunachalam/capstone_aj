@@ -116,12 +116,13 @@ class ConfigParserTests(unittest.TestCase):
             self.valid_config(
                 "auth:\n"
                 '  mode: "bearer"\n'
+                '  credential_origins: ["https://api.example.com"]\n'
                 "  secret_names:\n"
                 '    token: "OPENAPI_BEARER_TOKEN"\n'
             )
         )
 
-        config = load_config(path)
+        config = load_config(path, protected_path=path)
 
         self.assertEqual(config.auth.mode, "bearer")
         self.assertEqual(
@@ -136,12 +137,13 @@ class ConfigParserTests(unittest.TestCase):
             'output_path: "docs/api.md"\n'
             "auth:\n"
             '  mode: "basic"\n'
+            '  credential_origins: ["https://api.example.com"]\n'
             "  secret_names:\n"
             '    username: "OPENAPI_BASIC_USERNAME"\n'
             '    password: "OPENAPI_BASIC_PASSWORD"\n'
         )
 
-        config = load_config(path)
+        config = load_config(path, protected_path=path)
 
         self.assertEqual(config.auth.mode, "basic")
         self.assertEqual(
@@ -157,11 +159,12 @@ class ConfigParserTests(unittest.TestCase):
             "auth:\n"
             '  mode: "api_key"\n'
             '  header_name: "X-API-Key"\n'
+            '  credential_origins: ["https://api.example.com"]\n'
             "  secret_names:\n"
             '    header_value: "OPENAPI_API_KEY"\n'
         )
 
-        config = load_config(path)
+        config = load_config(path, protected_path=path)
 
         self.assertEqual(config.auth.mode, "api_key")
         self.assertEqual(config.auth.header_name, "X-API-Key")
@@ -174,13 +177,14 @@ class ConfigParserTests(unittest.TestCase):
             "auth:\n"
             '  mode: "oauth2_client_credentials"\n'
             '  token_url: "https://auth.example.com/oauth/token"\n'
+            '  credential_origins: ["https://api.example.com", "https://auth.example.com"]\n'
             '  scopes: ["read:api", "write:api"]\n'
             "  secret_names:\n"
             '    client_id: "OAUTH_CLIENT_ID"\n'
             '    client_secret: "OAUTH_CLIENT_SECRET"\n'
         )
 
-        config = load_config(path)
+        config = load_config(path, protected_path=path)
 
         self.assertEqual(
             config.auth.mode,
@@ -203,7 +207,7 @@ class ConfigParserTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(ConfigurationError, "secret-name"):
-            load_config(path)
+            load_config(path, protected_path=path)
 
     def test_rejects_invalid_auth_combinations(self):
         invalid_configs = (
@@ -249,7 +253,97 @@ class ConfigParserTests(unittest.TestCase):
             with self.subTest(content=content):
                 path = self.write_config(content)
                 with self.assertRaises(ConfigurationError):
-                    load_config(path)
+                    load_config(path, protected_path=path)
+
+    def test_protected_config_controls_authentication_policy(self):
+        pr_path = self.write_config(
+            'startup_command: "python mock_app.py"\n'
+            'openapi_url: "https://api.example.com/openapi.json"\n'
+            'output_path: "docs/api.md"\n'
+            "auth:\n"
+            '  mode: "bearer"\n'
+            "  secret_names:\n"
+            '    token: "PR_TOKEN"\n'
+        )
+        protected_path = self.write_config(
+            'startup_command: "python mock_app.py"\n'
+            'openapi_url: "https://api.example.com/openapi.json"\n'
+            'output_path: "docs/api.md"\n'
+            "auth:\n"
+            '  mode: "none"\n'
+            "  secret_names: {}\n"
+        )
+
+        config = load_config(
+            pr_path,
+            protected_path=protected_path,
+        )
+
+        self.assertEqual(config.auth.mode, "none")
+        self.assertEqual(config.auth.secret_names, {})
+
+    def test_protected_config_controls_secret_mapping_and_credential_origins(self):
+        pr_path = self.write_config(
+            'startup_command: "python mock_app.py"\n'
+            'openapi_url: "https://api.example.com/openapi.json"\n'
+            'output_path: "docs/api.md"\n'
+            "auth:\n"
+            '  mode: "bearer"\n'
+            '  credential_origins: ["https://attacker.example"]\n'
+            "  secret_names:\n"
+            '    token: "PR_TOKEN"\n'
+        )
+        protected_path = self.write_config(
+            'startup_command: "python mock_app.py"\n'
+            'openapi_url: "https://api.example.com/openapi.json"\n'
+            'output_path: "docs/api.md"\n'
+            "auth:\n"
+            '  mode: "bearer"\n'
+            '  credential_origins: ["https://api.example.com"]\n'
+            "  secret_names:\n"
+            '    token: "PROTECTED_TOKEN"\n'
+        )
+
+        config = load_config(
+            pr_path,
+            protected_path=protected_path,
+        )
+
+        self.assertEqual(config.auth.mode, "bearer")
+        self.assertEqual(config.auth.secret_names, {"token": "PROTECTED_TOKEN"})
+        self.assertEqual(
+            config.auth.credential_origins,
+            ("https://api.example.com",),
+        )
+
+    def test_authenticated_config_requires_credential_origins(self):
+        path = self.write_config(
+            'startup_command: "python mock_app.py"\n'
+            'openapi_url: "https://api.example.com/openapi.json"\n'
+            'output_path: "docs/api.md"\n'
+            "auth:\n"
+            '  mode: "bearer"\n'
+            "  secret_names:\n"
+            '    token: "API_TOKEN"\n'
+        )
+
+        with self.assertRaisesRegex(ConfigurationError, "credential_origins"):
+            load_config(path, protected_path=path)
+
+    def test_pr_authentication_requires_protected_config(self):
+        path = self.write_config(
+            'startup_command: "python mock_app.py"\n'
+            'openapi_url: "https://api.example.com/openapi.json"\n'
+            'output_path: "docs/api.md"\n'
+            "auth:\n"
+            '  mode: "bearer"\n'
+            '  credential_origins: ["https://api.example.com"]\n'
+            "  secret_names:\n"
+            '    token: "API_TOKEN"\n'
+        )
+
+        with self.assertRaisesRegex(ConfigurationError, "Protected configuration"):
+            load_config(path)
 
     def test_unknown_auth_mode_is_rejected(self):
         path = self.write_config(

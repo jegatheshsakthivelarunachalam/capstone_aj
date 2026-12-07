@@ -24,11 +24,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("python -m api_doc_sync", workflow_text)
         self.assertIn("retention-days: 5", workflow_text)
         self.assertIn("github.event.repository.default_branch", workflow_text)
+        self.assertIn("tests/integration/mock_app.py", workflow_text)
         self.assertIn("github.event.pull_request.base.sha", workflow_text)
         self.assertIn("baseline", workflow_text)
         self.assertIn("github.event.pull_request.head.sha", workflow_text)
         self.assertIn("github.event.pull_request.head.repo.full_name", workflow_text)
-        self.assertIn("--baseline-root baseline", workflow_text)
+        self.assertIn('--app-root "pr-app"', workflow_text)
+        self.assertIn('--baseline-root "baseline"', workflow_text)
         self.assertIn(".github/workflows/api-doc-sync-report.yml", workflow_text)
         self.assertNotIn("pull_request_target:", workflow_text)
         self.assertNotIn("git push", workflow_text)
@@ -36,23 +38,51 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("reporting:", workflow_text)
         self.assertEqual(
             list(workflow["jobs"]),
-            ["fetch-openapi", "analyze-docs"],
+            ["api-doc-sync"],
         )
-
-        fetch_job = workflow["jobs"]["fetch-openapi"]
-        analysis_job = workflow["jobs"]["analyze-docs"]
-
-        self.assertEqual(fetch_job["permissions"], {"contents": "read"})
-        self.assertEqual(analysis_job["permissions"], {"contents": "read"})
-
-        self.assertIn("python -m api_doc_sync.fetch_artifact", workflow_text)
-        self.assertIn("name: openapi-spec", workflow_text)
-        self.assertEqual(analysis_job["needs"], "fetch-openapi")
+        build_job = workflow["jobs"]["api-doc-sync"]
+        self.assertEqual(build_job["permissions"], {"contents": "read"})
+        self.assertIn("github.event.pull_request.base.sha", workflow_text)
+        self.assertIn("github.event.pull_request.head.sha", workflow_text)
+        self.assertIn("--baseline-root", workflow_text)
+        self.assertIn("--app-root", workflow_text)
+        self.assertIn("--report", workflow_text)
+        self.assertIn("--patch", workflow_text)
+        self.assertIn("--protected-config", workflow_text)
         self.assertIn(
-            "--openapi-file build/openapi/openapi.json",
+            'Join-Path $env:GITHUB_WORKSPACE "baseline/.github/doc-sync.yml"',
             workflow_text,
         )
-        self.assertIn("--config .github/doc-sync.yml", workflow_text)
+        self.assertNotIn("openapi-spec", workflow_text)
+        self.assertNotIn("fetch-openapi", workflow_text)
+        self.assertNotIn("analyze-docs", workflow_text)
+        self.assertIn("api-doc-sync-report.json", workflow_text)
+        self.assertIn("docs-api.patch", workflow_text)
+
+        trusted_checkout = next(
+            step
+            for step in build_job["steps"]
+            if step.get("name") == "Checkout protected API sync engine"
+        )
+        self.assertEqual(
+            trusted_checkout["with"]["ref"],
+            "${{ github.event.repository.default_branch }}",
+        )
+        self.assertNotIn("path", trusted_checkout["with"])
+        baseline_checkout = next(
+            step
+            for step in build_job["steps"]
+            if step.get("name") == "Checkout pull-request base documentation"
+        )
+        self.assertEqual(
+            baseline_checkout["with"]["ref"],
+            "${{ github.event.pull_request.base.sha }}",
+        )
+        self.assertEqual(baseline_checkout["with"]["path"], "baseline")
+        self.assertIn(
+            "--config \"pr-app/.github/doc-sync.yml\"",
+            workflow_text,
+        )
 
     def test_protected_workflow_run_reporter_validates_artifact_and_only_summarizes(self):
         workflow_path = WORKFLOW_DIR / "api-doc-sync-report.yml"
@@ -75,6 +105,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("actions: read", workflow_text)
         self.assertIn("baseline_has_drift", workflow_text)
         self.assertIn("candidate_has_drift", workflow_text)
+        self.assertIn(
+            "parsed.has_drift ===",
+            workflow_text,
+        )
+        self.assertIn(
+            "parsed.baseline_has_drift || parsed.candidate_has_drift",
+            workflow_text,
+        )
         self.assertIn("candidate_missing", workflow_text)
         self.assertIn("Trusted baseline drift", workflow_text)
         self.assertIn("parsed.missing_facts.length > 0", workflow_text)
@@ -110,8 +148,7 @@ class WorkflowTests(unittest.TestCase):
 
         self.assertIsInstance(workflow, dict)
         self.assertIn("jobs", workflow)
-        self.assertIn("fetch-openapi", workflow["jobs"])
-        self.assertIn("analyze-docs", workflow["jobs"])
+        self.assertIn("api-doc-sync", workflow["jobs"])
         self.assertIsInstance(reporter, dict)
         self.assertIn("jobs", reporter)
         self.assertIn("report", reporter["jobs"])

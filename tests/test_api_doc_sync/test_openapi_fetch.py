@@ -174,6 +174,66 @@ class OpenAPIFetcherTests(unittest.TestCase):
                 AuthConfig(),
             )
 
+    def test_rejects_credentials_to_loopback_pr_application(self):
+        fetcher = OpenAPIFetcher(opener=Mock())
+        auth = AuthConfig(
+            mode="bearer",
+            secret_names={"token": "API_TOKEN"},
+        )
+        with self.assertRaisesRegex(FetchError, "local PR application"):
+            fetcher.fetch(
+                "http://127.0.0.1:8000/openapi.json",
+                auth,
+            )
+
+    def test_credentials_are_limited_to_protected_origins(self):
+        opener = Mock(
+            return_value=MockResponse(
+                json.dumps({"openapi": "3.1.0", "paths": {}}).encode("utf-8")
+            )
+        )
+        auth = AuthConfig(
+            mode="bearer",
+            secret_names={"token": "PROTECTED_TOKEN"},
+            credential_origins=("https://api.example.com",),
+        )
+        fetcher = OpenAPIFetcher(
+            opener=opener,
+            environ={"PROTECTED_TOKEN": "secret-value"},
+        )
+
+        with self.assertRaisesRegex(FetchError, "not authorized"):
+            fetcher.fetch("https://attacker.example/openapi.json", auth)
+
+        self.assertEqual(opener.call_count, 0)
+        fetcher.fetch("https://api.example.com/openapi.json", auth)
+        request = opener.call_args.args[0]
+        self.assertEqual(request.get_header("Authorization"), "Bearer secret-value")
+
+    def test_oauth_token_destination_must_be_protected_too(self):
+        opener = Mock()
+        auth = AuthConfig(
+            mode="oauth2_client_credentials",
+            secret_names={
+                "client_id": "OAUTH_CLIENT_ID",
+                "client_secret": "OAUTH_CLIENT_SECRET",
+            },
+            token_url="https://attacker.example/token",
+            credential_origins=("https://api.example.com",),
+        )
+        fetcher = OpenAPIFetcher(
+            opener=opener,
+            environ={
+                "OAUTH_CLIENT_ID": "client-id",
+                "OAUTH_CLIENT_SECRET": "client-secret",
+            },
+        )
+
+        with self.assertRaisesRegex(FetchError, "OAuth2 token destination"):
+            fetcher.fetch("https://api.example.com/openapi.json", auth)
+
+        self.assertEqual(opener.call_count, 0)
+
     def test_retries_four_total_attempts(self):
         opener = Mock(side_effect=OSError("unavailable"))
         fetcher = OpenAPIFetcher(opener=opener, sleep=Mock())

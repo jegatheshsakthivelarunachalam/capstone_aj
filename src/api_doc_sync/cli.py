@@ -16,6 +16,7 @@ from .errors import ApiDocSyncError, ArtifactError
 from .github_report import (
     build_github_report,
     build_unified_diff,
+    write_safe_patch_text,
     write_patch_text,
     write_report_json,
 )
@@ -47,8 +48,12 @@ def run(
     app_root: str | os.PathLike[str] | None = None,
     baseline_root: str | os.PathLike[str] | None = None,
     openapi_file: str | os.PathLike[str] | None = None,
+    protected_config_path: str | os.PathLike[str] | None = None,
 ) -> CliResult:
-    config = load_config(config_path)
+    config = load_config(
+        config_path,
+        protected_path=protected_config_path,
+    )
 
     with tempfile.TemporaryDirectory(prefix="api-doc-sync-") as temp_dir:
         temp = Path(temp_dir)
@@ -141,14 +146,14 @@ def run(
         patch_path = temp / "docs-api.patch"
 
         if baseline_markdown is None:
-            write_patch_text(str(patch_path), candidate)
+            write_safe_patch_text(str(patch_path), candidate)
         else:
             github_report = build_github_report(
                 baseline_drift,
                 baseline_markdown,
                 candidate,
             )
-            write_patch_text(
+            write_safe_patch_text(
                 str(patch_path),
                 github_report.patch_text,
             )
@@ -159,6 +164,10 @@ def run(
         candidate_has_drift = bool(
             candidate_drift and candidate_drift.has_drift
         )
+        baseline_has_drift = bool(
+            baseline_drift and baseline_drift.has_drift
+        )
+        has_drift = baseline_has_drift or candidate_has_drift
 
         missing_facts = (
             list(candidate_drift.missing_facts)
@@ -167,15 +176,10 @@ def run(
         )
 
         report = {
-            # PR pass/fail is based on the PR candidate documentation.
-            "has_drift": candidate_has_drift,
+            "has_drift": has_drift,
             "candidate_has_drift": candidate_has_drift,
             "candidate_missing": candidate_missing,
-
-            # Trusted baseline drift remains visible for reporting.
-            "baseline_has_drift": bool(
-                baseline_drift and baseline_drift.has_drift
-            ),
+            "baseline_has_drift": baseline_has_drift,
             "missing_baseline": missing_baseline,
 
             "changed_facts": (
@@ -199,13 +203,12 @@ def run(
                 if candidate_drift
                 else len(model.to_dict()["schemas"])
             ),
-            "patch_path": str(patch_path),
+            "patch_path": str(patch_path) if patch_path.exists() else "",
         }
 
-        # An outdated trusted baseline alone does not fail the PR.
         if missing_baseline or candidate_missing:
             exit_code = 1
-        elif candidate_has_drift or missing_facts:
+        elif has_drift or missing_facts:
             exit_code = 1
         else:
             exit_code = 0
@@ -258,6 +261,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "the application."
         ),
     )
+    parser.add_argument(
+        "--protected-config",
+        default=None,
+        help="Protected base-branch configuration for authentication policy.",
+    )
     return parser
 
 
@@ -270,6 +278,7 @@ def main(argv: list[str] | None = None) -> int:
             args.app_root,
             args.baseline_root,
             args.openapi_file,
+            args.protected_config,
         )
     except ApiDocSyncError as error:
         print(
@@ -300,7 +309,7 @@ def main(argv: list[str] | None = None) -> int:
             patch_path = Path(args.patch)
 
             if result.baseline_markdown is None:
-                write_patch_text(
+                write_safe_patch_text(
                     str(patch_path),
                     result.candidate_markdown,
                 )
@@ -309,7 +318,7 @@ def main(argv: list[str] | None = None) -> int:
                     result.baseline_markdown,
                     result.candidate_markdown,
                 )
-                write_patch_text(
+                write_safe_patch_text(
                     str(patch_path),
                     diff.text,
                 )
