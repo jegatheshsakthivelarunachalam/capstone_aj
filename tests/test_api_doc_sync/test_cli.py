@@ -44,6 +44,47 @@ class CliTests(unittest.TestCase):
         self.assertIsNone(args.patch)
         self.assertIsNone(args.app_root)
 
+    def test_argument_parser_accepts_protected_config(self):
+        args = build_arg_parser().parse_args(
+            [
+                "--config",
+                "pr-app/.github/doc-sync.yml",
+                "--protected-config",
+                "baseline/.github/doc-sync.yml",
+            ]
+        )
+        self.assertEqual(args.config, "pr-app/.github/doc-sync.yml")
+        self.assertEqual(
+            args.protected_config,
+            "baseline/.github/doc-sync.yml",
+        )
+
+    def test_main_passes_pr_and_protected_config_paths_to_run(self):
+        result = Mock(
+            exit_code=0,
+            report={"has_drift": False},
+            baseline_markdown=None,
+            candidate_markdown="# API Reference",
+        )
+        with patch("src.api_doc_sync.cli.run", return_value=result) as runner:
+            exit_code = main(
+                [
+                    "--config",
+                    "pr-app/.github/doc-sync.yml",
+                    "--protected-config",
+                    "baseline/.github/doc-sync.yml",
+                ]
+            )
+
+        self.assertEqual(exit_code, 0)
+        runner.assert_called_once_with(
+            "pr-app/.github/doc-sync.yml",
+            None,
+            None,
+            None,
+            "baseline/.github/doc-sync.yml",
+        )
+
     def test_main_reports_unexpected_failure_safely(self):
         with patch("src.api_doc_sync.cli.run", side_effect=RuntimeError("secret response")):
             with patch("sys.stderr") as stderr:

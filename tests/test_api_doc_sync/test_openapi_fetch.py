@@ -1,12 +1,13 @@
 import json
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from src.api_doc_sync.config import AuthConfig
 from src.api_doc_sync.errors import FetchError, ParseError
 from src.api_doc_sync.openapi import (
     AuthenticationAdapter,
     OpenAPIFetcher,
+    _NoRedirectHandler,
     parse_openapi_document,
 )
 
@@ -173,6 +174,116 @@ class OpenAPIFetcherTests(unittest.TestCase):
                 "https://user:password@example.com/openapi.json",
                 AuthConfig(),
             )
+
+    def test_authenticated_fetch_requires_exact_protected_https_origin(self):
+        response = MockResponse(
+            json.dumps({"openapi": "3.1.0", "paths": {}}).encode("utf-8")
+        )
+        opener = Mock(return_value=response)
+        auth = AuthConfig(
+            mode="bearer",
+            secret_names={"token": "API_TOKEN"},
+            credential_origins=("https://api.example.com",),
+        )
+        fetcher = OpenAPIFetcher(
+            opener=opener,
+            environ={"API_TOKEN": "secret-value"},
+        )
+
+        with self.assertRaisesRegex(FetchError, "not authorized"):
+            fetcher.fetch("https://attacker.example/openapi.json", auth)
+        with self.assertRaisesRegex(FetchError, "not authorized"):
+            fetcher.fetch("https://api.example.com:8443/openapi.json", auth)
+        with self.assertRaisesRegex(FetchError, "not authorized"):
+            fetcher.fetch("http://api.example.com/openapi.json", auth)
+        opener.assert_not_called()
+
+        fetcher.fetch("https://api.example.com/openapi.json", auth)
+        request = opener.call_args.args[0]
+        self.assertEqual(
+            request.get_header("Authorization"),
+            "Bearer secret-value",
+        )
+
+    def test_authenticated_fetch_rejects_loopback_addresses(self):
+        opener = Mock()
+        auth = AuthConfig(
+            mode="bearer",
+            secret_names={"token": "API_TOKEN"},
+            credential_origins=("https://example.com",),
+        )
+        fetcher = OpenAPIFetcher(
+            opener=opener,
+            environ={"API_TOKEN": "secret-value"},
+        )
+
+        for url in (
+            "http://localhost:8000/openapi.json",
+            "https://127.0.0.1/openapi.json",
+            "https://127.0.0.2/openapi.json",
+            "https://[::1]/openapi.json",
+            "https://[::ffff:127.0.0.1]/openapi.json",
+            "https://pr-app.localhost/openapi.json",
+            "https://localhost./openapi.json",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaisesRegex(FetchError, "local PR application"):
+                    fetcher.fetch(url, auth)
+
+        opener.assert_not_called()
+
+    def test_oauth_token_destination_must_be_an_approved_origin(self):
+        opener = Mock()
+        auth = AuthConfig(
+            mode="oauth2_client_credentials",
+            secret_names={
+                "client_id": "OAUTH_CLIENT_ID",
+                "client_secret": "OAUTH_CLIENT_SECRET",
+            },
+            token_url="https://attacker.example/token",
+            credential_origins=("https://api.example.com",),
+        )
+        fetcher = OpenAPIFetcher(
+            opener=opener,
+            environ={
+                "OAUTH_CLIENT_ID": "client-id",
+                "OAUTH_CLIENT_SECRET": "client-secret",
+            },
+        )
+
+        with self.assertRaisesRegex(FetchError, "OAuth2 token destination"):
+            fetcher.fetch("https://api.example.com/openapi.json", auth)
+
+        opener.assert_not_called()
+
+    def test_authenticated_requests_install_redirect_rejection_handler(self):
+        response = MockResponse(
+            json.dumps({"openapi": "3.1.0", "paths": {}}).encode("utf-8")
+        )
+        opener = Mock()
+        opener.open.return_value = response
+        auth = AuthConfig(
+            mode="bearer",
+            secret_names={"token": "API_TOKEN"},
+            credential_origins=("https://api.example.com",),
+        )
+        fetcher = OpenAPIFetcher(environ={"API_TOKEN": "secret-value"})
+
+        with patch("src.api_doc_sync.openapi.urllib.request.build_opener", return_value=opener) as builder:
+            fetcher.fetch("https://api.example.com/openapi.json", auth)
+
+        redirect_handler = builder.call_args.args[0]
+        self.assertIsInstance(redirect_handler, _NoRedirectHandler)
+        self.assertIsNone(
+            redirect_handler.redirect_request(
+                Mock(),
+                Mock(),
+                302,
+                "Found",
+                {},
+                "https://other.example/openapi.json",
+            )
+        )
 
     def test_retries_four_total_attempts(self):
         opener = Mock(side_effect=OSError("unavailable"))
