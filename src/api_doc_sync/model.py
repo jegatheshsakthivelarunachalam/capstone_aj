@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Iterable, Mapping
@@ -14,6 +15,139 @@ METADATA_MARKER = "api-doc-sync-metadata"
 METADATA_PATTERN = re.compile(
     r"<!--\s*api-doc-sync-metadata:([A-Za-z0-9_-]+={0,2})\s*-->",
 )
+CANONICAL_ARTIFACT_FORMAT = "api-doc-sync-canonical-facts"
+CANONICAL_ARTIFACT_VERSION = 1
+MAX_CANONICAL_ARTIFACT_BYTES = 10 * 1024 * 1024
+MAX_CANONICAL_NESTING = 32
+MAX_CANONICAL_COLLECTION_ITEMS = 10_000
+MAX_CANONICAL_STRING_LENGTH = 65_536
+
+_CANONICAL_MODEL_FIELDS = {
+    "model_version",
+    "openapi_version",
+    "operations",
+    "paths",
+    "schema_count",
+    "schemas",
+    "tags",
+    "missing_facts",
+}
+_PATH_FIELDS = {"path", "summary"}
+_OPERATION_FIELDS = {
+    "method",
+    "parameters",
+    "path",
+    "request_body",
+    "responses",
+    "summary",
+    "tags",
+}
+_PARAMETER_FIELDS = {"location", "name", "required", "schema"}
+_REQUEST_BODY_FIELDS = {"required", "schemas"}
+_RESPONSE_FIELDS = {"description", "headers", "schemas", "status"}
+_HEADER_FIELDS = {"name", "required", "schema"}
+_SCHEMA_FACT_FIELDS = {"media_type", "name", "schema"}
+_TAG_FIELDS = {"name", "description"}
+_SCHEMA_KEYWORDS = {
+    "$anchor",
+    "$defs",
+    "$dynamicAnchor",
+    "$dynamicRef",
+    "$id",
+    "$ref",
+    "$schema",
+    "additionalProperties",
+    "allOf",
+    "anyOf",
+    "contains",
+    "const",
+    "contentEncoding",
+    "contentMediaType",
+    "contentSchema",
+    "default",
+    "deprecated",
+    "dependentRequired",
+    "dependentSchemas",
+    "definitions",
+    "description",
+    "discriminator",
+    "else",
+    "enum",
+    "example",
+    "examples",
+    "exclusiveMaximum",
+    "exclusiveMinimum",
+    "externalDocs",
+    "format",
+    "if",
+    "items",
+    "maximum",
+    "maxItems",
+    "maxLength",
+    "maxProperties",
+    "maxContains",
+    "minimum",
+    "minItems",
+    "minLength",
+    "minProperties",
+    "minContains",
+    "multipleOf",
+    "not",
+    "nullable",
+    "oneOf",
+    "pattern",
+    "patternProperties",
+    "prefixItems",
+    "properties",
+    "propertyNames",
+    "readOnly",
+    "required",
+    "then",
+    "title",
+    "type",
+    "unevaluatedProperties",
+    "uniqueItems",
+    "writeOnly",
+    "xml",
+}
+_SCHEMA_STRING_KEYWORDS = {
+    "$anchor",
+    "$dynamicAnchor",
+    "$dynamicRef",
+    "$id",
+    "$ref",
+    "$schema",
+    "contentEncoding",
+    "contentMediaType",
+    "description",
+    "format",
+    "pattern",
+    "title",
+}
+_SCHEMA_BOOLEAN_KEYWORDS = {
+    "deprecated",
+    "nullable",
+    "readOnly",
+    "uniqueItems",
+    "writeOnly",
+}
+_SCHEMA_INTEGER_KEYWORDS = {
+    "maxContains",
+    "maxItems",
+    "maxLength",
+    "maxProperties",
+    "minContains",
+    "minItems",
+    "minLength",
+    "minProperties",
+}
+_SCHEMA_NUMBER_KEYWORDS = {"maximum", "minimum", "multipleOf"}
+_SCHEMA_NUMBER_OR_BOOLEAN_KEYWORDS = {
+    "exclusiveMaximum",
+    "exclusiveMinimum",
+}
+_SCHEMA_ARRAY_KEYWORDS = {"enum", "examples"}
+_SCHEMA_ARBITRARY_VALUE_KEYWORDS = {"const", "default", "example"}
 
 
 def missing(value: object | None) -> str:
@@ -442,6 +576,411 @@ class CanonicalApiModel:
                 fact for fact in raw_missing_facts if isinstance(fact, str)
             ),
         )
+
+
+def _require_object(
+    value: object,
+    fields: set[str],
+    location: str,
+) -> dict[str, object]:
+    if not isinstance(value, dict) or set(value) != fields:
+        raise ValueError(f"Invalid canonical facts artifact at {location}.")
+    return value
+
+
+def _require_list(value: object, location: str) -> list[object]:
+    if not isinstance(value, list) or len(value) > MAX_CANONICAL_COLLECTION_ITEMS:
+        raise ValueError(f"Invalid canonical facts artifact at {location}.")
+    return value
+
+
+def _require_string(value: object, location: str) -> None:
+    if not isinstance(value, str) or len(value) > MAX_CANONICAL_STRING_LENGTH:
+        raise ValueError(f"Invalid canonical facts artifact at {location}.")
+
+
+def _is_schema_number(value: object) -> bool:
+    return type(value) is int or (
+        type(value) is float and math.isfinite(value)
+    )
+
+
+def _validate_json_value(value: object, depth: int, location: str) -> None:
+    if depth > MAX_CANONICAL_NESTING:
+        raise ValueError(f"Invalid canonical facts artifact at {location}.")
+    if value is None or isinstance(value, (bool, str, int)):
+        if isinstance(value, str):
+            _require_string(value, location)
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"Invalid canonical facts artifact at {location}.")
+        return
+    if isinstance(value, list):
+        if len(value) > MAX_CANONICAL_COLLECTION_ITEMS:
+            raise ValueError(f"Invalid canonical facts artifact at {location}.")
+        for item in value:
+            _validate_json_value(item, depth + 1, location)
+        return
+    if isinstance(value, dict):
+        if len(value) > MAX_CANONICAL_COLLECTION_ITEMS:
+            raise ValueError(f"Invalid canonical facts artifact at {location}.")
+        for key, item in value.items():
+            _require_string(key, location)
+            _validate_json_value(item, depth + 1, location)
+        return
+    raise ValueError(f"Invalid canonical facts artifact at {location}.")
+
+
+def _validate_schema_value(value: object, depth: int = 0) -> None:
+    if depth > MAX_CANONICAL_NESTING or not isinstance(value, dict):
+        raise ValueError("Invalid canonical facts artifact schema.")
+    if len(value) > MAX_CANONICAL_COLLECTION_ITEMS:
+        raise ValueError("Invalid canonical facts artifact schema.")
+    if not set(value).issubset(_SCHEMA_KEYWORDS):
+        raise ValueError("Unsupported canonical facts schema field.")
+
+    for key, child in value.items():
+        if key in _SCHEMA_STRING_KEYWORDS:
+            _require_string(child, f"schema.{key}")
+        elif key == "type":
+            if isinstance(child, str):
+                _require_string(child, "schema.type")
+            elif isinstance(child, list):
+                types = _require_list(child, "schema.type")
+                for schema_type in types:
+                    _require_string(schema_type, "schema.type[]")
+            else:
+                raise ValueError("Invalid canonical facts artifact schema.")
+        elif key in _SCHEMA_BOOLEAN_KEYWORDS:
+            if type(child) is not bool:
+                raise ValueError("Invalid canonical facts artifact schema.")
+        elif key in _SCHEMA_INTEGER_KEYWORDS:
+            if type(child) is not int or child < 0:
+                raise ValueError("Invalid canonical facts artifact schema.")
+        elif key in _SCHEMA_NUMBER_KEYWORDS:
+            if not _is_schema_number(child):
+                raise ValueError("Invalid canonical facts artifact schema.")
+            if key == "multipleOf" and child <= 0:
+                raise ValueError("Invalid canonical facts artifact schema.")
+        elif key in _SCHEMA_NUMBER_OR_BOOLEAN_KEYWORDS:
+            if type(child) is bool:
+                continue
+            if not _is_schema_number(child):
+                raise ValueError("Invalid canonical facts artifact schema.")
+        elif key in _SCHEMA_ARRAY_KEYWORDS:
+            items = _require_list(child, f"schema.{key}")
+            for item in items:
+                _validate_json_value(item, depth + 1, f"schema.{key}[]")
+        elif key in _SCHEMA_ARBITRARY_VALUE_KEYWORDS:
+            _validate_json_value(child, depth + 1, f"schema.{key}")
+        elif key in {"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"}:
+            if not isinstance(child, dict):
+                raise ValueError("Invalid canonical facts artifact schema.")
+            if len(child) > MAX_CANONICAL_COLLECTION_ITEMS:
+                raise ValueError("Invalid canonical facts artifact schema.")
+            for name, nested in child.items():
+                _require_string(name, "schema property")
+                _validate_schema_value(nested, depth + 1)
+        elif key in {
+            "additionalProperties",
+            "contains",
+            "contentSchema",
+            "else",
+            "if",
+            "items",
+            "not",
+            "propertyNames",
+            "then",
+            "unevaluatedProperties",
+        }:
+            if isinstance(child, dict):
+                _validate_schema_value(child, depth + 1)
+            elif isinstance(child, list) and key == "items":
+                if len(child) > MAX_CANONICAL_COLLECTION_ITEMS:
+                    raise ValueError("Invalid canonical facts artifact schema.")
+                for nested in child:
+                    _validate_schema_value(nested, depth + 1)
+            elif not isinstance(child, bool):
+                raise ValueError("Invalid canonical facts artifact schema.")
+        elif key in {"allOf", "anyOf", "oneOf", "prefixItems"}:
+            if not isinstance(child, list) or len(child) > MAX_CANONICAL_COLLECTION_ITEMS:
+                raise ValueError("Invalid canonical facts artifact schema.")
+            for nested in child:
+                _validate_schema_value(nested, depth + 1)
+        elif key == "required":
+            names = _require_list(child, "schema.required")
+            for name in names:
+                _require_string(name, "schema required field")
+        elif key == "dependentRequired":
+            if not isinstance(child, dict):
+                raise ValueError("Invalid canonical facts artifact schema.")
+            if len(child) > MAX_CANONICAL_COLLECTION_ITEMS:
+                raise ValueError("Invalid canonical facts artifact schema.")
+            for name, dependencies in child.items():
+                _require_string(name, "schema dependency key")
+                dependency_names = _require_list(
+                    dependencies,
+                    "schema dependencies",
+                )
+                for dependency_name in dependency_names:
+                    _require_string(dependency_name, "schema dependency")
+        elif key in {"discriminator", "externalDocs", "xml"}:
+            if not isinstance(child, dict):
+                raise ValueError("Invalid canonical facts artifact schema.")
+            if key == "discriminator":
+                if "propertyName" in child:
+                    _require_string(
+                        child["propertyName"],
+                        "schema.discriminator.propertyName",
+                    )
+                if "mapping" in child:
+                    mapping = child["mapping"]
+                    if not isinstance(mapping, dict):
+                        raise ValueError("Invalid canonical facts artifact schema.")
+                    for mapping_name, reference in mapping.items():
+                        _require_string(mapping_name, "schema discriminator mapping")
+                        _require_string(reference, "schema discriminator reference")
+            elif key == "externalDocs":
+                if "url" in child:
+                    _require_string(child["url"], "schema.externalDocs.url")
+                if "description" in child:
+                    _require_string(
+                        child["description"],
+                        "schema.externalDocs.description",
+                    )
+            else:
+                for field_name in ("name", "namespace", "prefix"):
+                    if field_name in child:
+                        _require_string(child[field_name], f"schema.xml.{field_name}")
+                for field_name in ("attribute", "wrapped"):
+                    if field_name in child and type(child[field_name]) is not bool:
+                        raise ValueError("Invalid canonical facts artifact schema.")
+            _validate_json_value(child, depth + 1, f"schema.{key}")
+        else:
+            _validate_json_value(child, depth + 1, "schema value")
+
+
+def _validate_canonical_model_dict(value: object) -> dict[str, object]:
+    model = _require_object(
+        value,
+        _CANONICAL_MODEL_FIELDS,
+        "model",
+    )
+    if type(model["model_version"]) is not int or model["model_version"] != METADATA_VERSION:
+        raise ValueError("Unsupported canonical facts model version.")
+    _require_string(model["openapi_version"], "model.openapi_version")
+
+    paths = _require_list(model["paths"], "model.paths")
+    for item in paths:
+        path = _require_object(item, _PATH_FIELDS, "model.paths[]")
+        _require_string(path["path"], "model.paths[].path")
+        _require_string(path["summary"], "model.paths[].summary")
+
+    operations = _require_list(model["operations"], "model.operations")
+    for item in operations:
+        operation = _require_object(
+            item,
+            _OPERATION_FIELDS,
+            "model.operations[]",
+        )
+        for field_name in ("method", "path", "summary"):
+            _require_string(
+                operation[field_name],
+                f"model.operations[].{field_name}",
+            )
+        tags = _require_list(operation["tags"], "model.operations[].tags")
+        for tag in tags:
+            _require_string(tag, "model.operations[].tags[]")
+
+        parameters = _require_list(
+            operation["parameters"],
+            "model.operations[].parameters",
+        )
+        for item_parameter in parameters:
+            parameter = _require_object(
+                item_parameter,
+                _PARAMETER_FIELDS,
+                "model.operations[].parameters[]",
+            )
+            _require_string(parameter["location"], "parameter.location")
+            _require_string(parameter["name"], "parameter.name")
+            if type(parameter["required"]) is not bool:
+                raise ValueError("Invalid canonical facts parameter.")
+            _validate_schema_value(parameter["schema"])
+
+        request_body = operation["request_body"]
+        if request_body is not None:
+            request_body = _require_object(
+                request_body,
+                _REQUEST_BODY_FIELDS,
+                "model.operations[].request_body",
+            )
+            if type(request_body["required"]) is not bool:
+                raise ValueError("Invalid canonical facts request body.")
+            _validate_schema_facts(
+                request_body["schemas"],
+                "model.operations[].request_body.schemas",
+            )
+
+        responses = _require_list(
+            operation["responses"],
+            "model.operations[].responses",
+        )
+        for item_response in responses:
+            response = _require_object(
+                item_response,
+                _RESPONSE_FIELDS,
+                "model.operations[].responses[]",
+            )
+            _require_string(response["status"], "response.status")
+            _require_string(response["description"], "response.description")
+            headers = _require_list(response["headers"], "response.headers")
+            for item_header in headers:
+                header = _require_object(
+                    item_header,
+                    _HEADER_FIELDS,
+                    "response.headers[]",
+                )
+                _require_string(header["name"], "response.headers[].name")
+                if type(header["required"]) is not bool:
+                    raise ValueError("Invalid canonical facts header.")
+                _validate_schema_value(header["schema"])
+            _validate_schema_facts(response["schemas"], "response.schemas")
+
+    schemas = _require_list(model["schemas"], "model.schemas")
+    if type(model["schema_count"]) is not int or model["schema_count"] != len(schemas):
+        raise ValueError("Invalid canonical facts schema count.")
+    for item in schemas:
+        schema = _require_object(item, _SCHEMA_FACT_FIELDS, "model.schemas[]")
+        _require_string(schema["name"], "model.schemas[].name")
+        _require_string(schema["media_type"], "model.schemas[].media_type")
+        _validate_schema_value(schema["schema"])
+
+    tags = _require_list(model["tags"], "model.tags")
+    for item in tags:
+        tag = _require_object(item, _TAG_FIELDS, "model.tags[]")
+        _require_string(tag["name"], "model.tags[].name")
+        _require_string(tag["description"], "model.tags[].description")
+
+    missing_facts = _require_list(model["missing_facts"], "model.missing_facts")
+    for item in missing_facts:
+        _require_string(item, "model.missing_facts[]")
+
+    _validate_json_value(model, 0, "model")
+    return model
+
+
+def _validate_schema_facts(value: object, location: str) -> None:
+    schemas = _require_list(value, location)
+    for item in schemas:
+        schema = _require_object(item, _SCHEMA_FACT_FIELDS, location)
+        _require_string(schema["name"], f"{location}[].name")
+        _require_string(schema["media_type"], f"{location}[].media_type")
+        _validate_schema_value(schema["schema"])
+
+
+def serialize_canonical_facts_artifact(model: CanonicalApiModel) -> str:
+    """Serialize only the versioned, allowlisted facts used by analysis."""
+
+    from .security import sanitize_for_metadata
+
+    payload = {
+        "artifact_format": CANONICAL_ARTIFACT_FORMAT,
+        "artifact_version": CANONICAL_ARTIFACT_VERSION,
+        "model": sanitize_for_metadata(model.to_dict()),
+    }
+    _validate_canonical_model_dict(payload["model"])
+    encoded = json.dumps(
+        payload,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    )
+    if len(encoded.encode("utf-8")) > MAX_CANONICAL_ARTIFACT_BYTES:
+        raise ValueError("Canonical facts artifact exceeds the size limit.")
+    return encoded
+
+
+def _check_canonical_json_nesting(text: str) -> None:
+    depth = 0
+    in_string = False
+    escaped = False
+    maximum_depth = MAX_CANONICAL_NESTING * 4
+
+    for character in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                in_string = False
+            continue
+
+        if character == '"':
+            in_string = True
+        elif character in "[{":
+            depth += 1
+            if depth > maximum_depth:
+                raise ValueError("Canonical facts artifact is invalid JSON.")
+        elif character in "]}":
+            depth = max(0, depth - 1)
+
+
+def deserialize_canonical_facts_artifact(
+    content: str | bytes,
+) -> CanonicalApiModel:
+    """Validate and load a versioned canonical facts artifact."""
+
+    if isinstance(content, bytes):
+        if len(content) > MAX_CANONICAL_ARTIFACT_BYTES:
+            raise ValueError("Canonical facts artifact exceeds the size limit.")
+        try:
+            text = content.decode("utf-8", errors="strict")
+        except UnicodeDecodeError:
+            raise ValueError("Canonical facts artifact is not valid UTF-8.") from None
+    elif isinstance(content, str):
+        if len(content.encode("utf-8")) > MAX_CANONICAL_ARTIFACT_BYTES:
+            raise ValueError("Canonical facts artifact exceeds the size limit.")
+        text = content
+    else:
+        raise ValueError("Canonical facts artifact must be text.")
+
+    def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Canonical facts artifact has duplicate fields.")
+            result[key] = value
+        return result
+
+    try:
+        _check_canonical_json_nesting(text)
+        payload = json.loads(
+            text,
+            object_pairs_hook=unique_object,
+            parse_constant=lambda _value: (_ for _ in ()).throw(
+                ValueError("Invalid JSON constant.")
+            ),
+        )
+    except (json.JSONDecodeError, ValueError, RecursionError):
+        raise ValueError("Canonical facts artifact is invalid JSON.") from None
+
+    envelope = _require_object(
+        payload,
+        {"artifact_format", "artifact_version", "model"},
+        "envelope",
+    )
+    if (
+        envelope["artifact_format"] != CANONICAL_ARTIFACT_FORMAT
+        or type(envelope["artifact_version"]) is not int
+        or envelope["artifact_version"] != CANONICAL_ARTIFACT_VERSION
+    ):
+        raise ValueError("Unsupported canonical facts artifact version.")
+
+    model = _validate_canonical_model_dict(envelope["model"])
+    return CanonicalApiModel.from_dict(model)
 
 
 def serialize_metadata(model: CanonicalApiModel) -> str:

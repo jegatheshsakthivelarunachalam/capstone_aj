@@ -4,8 +4,10 @@
 
 Implements an automated API Documentation Sync pipeline that starts a configured application, retrieves its live OpenAPI specification, generates Markdown documentation, and detects semantic drift against the committed baseline.
 
-The implementation preserves the existing Technical Profile Generator and
-provides summary-only pull-request drift reporting.
+The implementation preserves the existing Technical Profile Generator and is
+designed for summary-only pull-request drift reporting. The automatic
+`pull_request` trigger is temporarily paused until canonical artifact support
+is merged into `main`; the protected reporter remains unchanged.
 
 ## Changes Made
 

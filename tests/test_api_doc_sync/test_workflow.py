@@ -8,12 +8,14 @@ WORKFLOW_DIR = Path(".github/workflows")
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_pull_request_build_is_read_only_and_uses_trusted_engine(self):
+    def test_stage_one_pauses_pull_request_build_and_keeps_it_gated(self):
         workflow_path = WORKFLOW_DIR / "api-doc-sync.yml"
         workflow_text = workflow_path.read_text(encoding="utf-8")
         workflow = yaml.safe_load(workflow_text)
+        triggers = workflow.get("on", workflow.get(True))
 
-        self.assertIn("pull_request:", workflow_text)
+        self.assertEqual(list(triggers), ["workflow_dispatch"])
+        self.assertNotIn("pull_request:", workflow_text)
         self.assertIn("windows-latest", workflow_text)
         self.assertIn("contents: read", workflow_text)
         self.assertNotIn("pull-requests: write", workflow_text)
@@ -29,11 +31,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("github.event.pull_request.head.sha", workflow_text)
         self.assertIn("github.event.pull_request.head.repo.full_name", workflow_text)
         self.assertIn("--baseline-root baseline", workflow_text)
-        self.assertIn(".github/workflows/api-doc-sync-report.yml", workflow_text)
         self.assertNotIn("pull_request_target:", workflow_text)
         self.assertNotIn("git push", workflow_text)
         self.assertNotIn("git commit", workflow_text)
         self.assertNotIn("reporting:", workflow_text)
+        self.assertNotIn("openapi-spec", workflow_text)
+        self.assertNotIn("build/openapi.json", workflow_text)
+        self.assertNotIn("path: build/\n", workflow_text)
         self.assertEqual(
             list(workflow["jobs"]),
             ["fetch-openapi", "analyze-docs"],
@@ -41,18 +45,85 @@ class WorkflowTests(unittest.TestCase):
 
         fetch_job = workflow["jobs"]["fetch-openapi"]
         analysis_job = workflow["jobs"]["analyze-docs"]
+        self.assertEqual(
+            fetch_job["if"],
+            "github.event_name == 'pull_request'",
+        )
+        self.assertEqual(
+            analysis_job["if"],
+            "github.event_name == 'pull_request'",
+        )
+        fetch_steps = fetch_job["steps"]
+        engine_check_index = next(
+            index
+            for index, step in enumerate(fetch_steps)
+            if step.get("name") == "Check trusted engine canonical artifact support"
+        )
+        fetch_openapi_index = next(
+            index
+            for index, step in enumerate(fetch_steps)
+            if step.get("name") == "Start PR application and fetch OpenAPI"
+        )
+        engine_check = fetch_steps[engine_check_index]
+        self.assertLess(engine_check_index, fetch_openapi_index)
+        self.assertIn("deserialize_canonical_facts_artifact", engine_check["run"])
+        self.assertIn("build_arg_parser", engine_check["run"])
+        self.assertIn("--canonical-model-file", engine_check["run"])
 
         self.assertEqual(fetch_job["permissions"], {"contents": "read"})
         self.assertEqual(analysis_job["permissions"], {"contents": "read"})
 
         self.assertIn("python -m api_doc_sync.fetch_artifact", workflow_text)
-        self.assertIn("name: openapi-spec", workflow_text)
+        self.assertIn("--output build/canonical-facts.json", workflow_text)
+        self.assertIn("name: api-doc-sync-facts", workflow_text)
+        validate_facts_step = next(
+            step
+            for step in fetch_job["steps"]
+            if step.get("name") == "Validate canonical facts before upload"
+        )
+        facts_upload_step = next(
+            index
+            for index, step in enumerate(fetch_job["steps"])
+            if step.get("name") == "Upload canonical API facts"
+        )
+        validate_facts_index = next(
+            index
+            for index, step in enumerate(fetch_job["steps"])
+            if step.get("name") == "Validate canonical facts before upload"
+        )
+        self.assertLess(validate_facts_index, facts_upload_step)
+        self.assertIn(
+            "deserialize_canonical_facts_artifact",
+            validate_facts_step["run"],
+        )
         self.assertEqual(analysis_job["needs"], "fetch-openapi")
         self.assertIn(
-            "--openapi-file build/openapi/openapi.json",
+            "--canonical-model-file build/facts/canonical-facts.json",
             workflow_text,
         )
         self.assertIn("--config .github/doc-sync.yml", workflow_text)
+
+        upload_steps = [
+            step
+            for job in workflow["jobs"].values()
+            for step in job["steps"]
+            if step.get("uses", "").startswith("actions/upload-artifact@")
+        ]
+        self.assertEqual(len(upload_steps), 2)
+        facts_upload = upload_steps[0]["with"]
+        report_upload = upload_steps[1]["with"]
+        self.assertEqual(facts_upload["name"], "api-doc-sync-facts")
+        self.assertEqual(facts_upload["path"], "build/canonical-facts.json")
+        self.assertEqual(facts_upload["retention-days"], 1)
+        self.assertEqual(report_upload["name"], "api-doc-sync-report")
+        self.assertEqual(
+            [line.strip() for line in report_upload["path"].splitlines() if line.strip()],
+            [
+                "build/api-doc-sync-report.json",
+                "build/docs-api.patch",
+            ],
+        )
+        self.assertEqual(report_upload["retention-days"], 5)
 
     def test_protected_workflow_run_reporter_validates_artifact_and_only_summarizes(self):
         workflow_path = WORKFLOW_DIR / "api-doc-sync-report.yml"
@@ -77,7 +148,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("candidate_has_drift", workflow_text)
         self.assertIn("candidate_missing", workflow_text)
         self.assertIn("Trusted baseline drift", workflow_text)
-        self.assertIn("parsed.missing_facts.length > 0", workflow_text)
+        self.assertIn("parsed.missing_fact_count > 0", workflow_text)
+        self.assertIn("parsed.changed_fact_group_count", workflow_text)
+        self.assertIn("parsed.format_version === 1", workflow_text)
         self.assertIn("issues: write", workflow_text)
         self.assertIn("pull-requests: write", workflow_text)
         self.assertIn("10 * 1024 * 1024", workflow_text)
@@ -88,9 +161,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('comment.user.login === "github-actions[bot]"', workflow_text)
         self.assertIn("Changed fact groups", workflow_text)
         self.assertIn("Missing facts", workflow_text)
-        self.assertNotIn("Detected changes", workflow_text)
-        self.assertNotIn("appendList", workflow_text)
         self.assertNotIn("report.changes", workflow_text)
+        self.assertNotIn("report.missing_facts", workflow_text)
         self.assertEqual(workflow_text.count("continue-on-error: true"), 1)
         self.assertIn("reportInvalid = true", workflow_text)
         self.assertIn("core.setFailed", workflow_text)

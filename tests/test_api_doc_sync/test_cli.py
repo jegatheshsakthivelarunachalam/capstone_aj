@@ -7,7 +7,13 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from src.api_doc_sync.cli import build_arg_parser, main, run
-from src.api_doc_sync.model import CanonicalApiModel, OperationFact
+from src.api_doc_sync.model import (
+    CanonicalApiModel,
+    OperationFact,
+    PathFact,
+    serialize_canonical_facts_artifact,
+)
+from src.api_doc_sync.markdown import render_markdown
 from src.api_doc_sync.config import AuthConfig, DocSyncConfig
 from src.api_doc_sync.errors import ArtifactError
 
@@ -37,12 +43,45 @@ class CliTests(unittest.TestCase):
         self.assertIn("API documentation", completed.stdout)
         self.assertEqual(completed.stderr, "")
 
+    def test_module_invocation_accepts_canonical_model_file(self):
+        repository = Path(__file__).resolve().parents[2]
+        environment = os.environ.copy()
+        source = repository / "src"
+        environment["PYTHONPATH"] = (
+            str(source)
+            + (os.pathsep + environment["PYTHONPATH"])
+            if environment.get("PYTHONPATH")
+            else str(source)
+        )
+
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "api_doc_sync",
+                "--config",
+                ".github/missing-for-arg-parse-test.yml",
+                "--canonical-model-file",
+                "build/facts/canonical-facts.json",
+            ],
+            cwd=repository,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("Configuration file was not found", completed.stderr)
+        self.assertNotIn("unrecognized arguments", completed.stderr)
+
     def test_argument_parser_defaults(self):
         args = build_arg_parser().parse_args([])
         self.assertEqual(args.config, ".github/doc-sync.yml")
         self.assertIsNone(args.report)
         self.assertIsNone(args.patch)
         self.assertIsNone(args.app_root)
+        self.assertIsNone(args.canonical_model_file)
 
     def test_argument_parser_accepts_protected_config(self):
         args = build_arg_parser().parse_args(
@@ -58,6 +97,7 @@ class CliTests(unittest.TestCase):
             args.protected_config,
             "baseline/.github/doc-sync.yml",
         )
+        self.assertIsNone(args.canonical_model_file)
 
     def test_main_passes_pr_and_protected_config_paths_to_run(self):
         result = Mock(
@@ -83,6 +123,7 @@ class CliTests(unittest.TestCase):
             None,
             None,
             "baseline/.github/doc-sync.yml",
+            None,
         )
 
     def test_main_reports_unexpected_failure_safely(self):
@@ -138,10 +179,9 @@ class CliTests(unittest.TestCase):
         lifecycle.stop.assert_called_once()
         self.assertEqual(result.exit_code, 1)
         self.assertTrue(result.report["missing_baseline"])
-        self.assertEqual(
-            result.report["missing_facts"],
-            ["GET /health: response description"],
-        )
+        self.assertEqual(result.report["missing_fact_count"], 1)
+        self.assertNotIn("missing_facts", result.report)
+        self.assertNotIn("changes", result.report)
 
     def test_no_drift_returns_success(self):
         model = CanonicalApiModel(
@@ -339,7 +379,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 0)
         self.assertTrue(result.report["baseline_has_drift"])
         self.assertFalse(result.report["candidate_has_drift"])
-        self.assertFalse(result.report["has_drift"])
+        self.assertTrue(result.report["has_drift"])
 
     def test_pr_candidate_drift_returns_failure_even_when_trusted_baseline_matches(self):
         model = CanonicalApiModel(
@@ -410,6 +450,89 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 1)
         self.assertTrue(result.report["candidate_has_drift"])
         self.assertTrue(result.report["has_drift"])
+
+    def test_canonical_model_input_preserves_no_drift_and_drift_results(self):
+        current_model = CanonicalApiModel(
+            openapi_version="3.1.0",
+            paths=(
+                PathFact(path="/health"),
+                PathFact(path="/patients"),
+            ),
+            operations=(
+                OperationFact(path="/health", method="GET"),
+                OperationFact(path="/patients", method="GET"),
+            ),
+        )
+        outdated_model = CanonicalApiModel(
+            openapi_version="3.1.0",
+            paths=(PathFact(path="/health"),),
+            operations=(OperationFact(path="/health", method="GET"),),
+        )
+        config = DocSyncConfig(
+            startup_command="python app.py",
+            openapi_url="http://127.0.0.1/openapi.json",
+            output_path="docs/api.md",
+            health_check_url=None,
+            shell="pwsh",
+            auth=AuthConfig(),
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app_root = root / "pr-app"
+            baseline_root = root / "baseline"
+            (app_root / "docs").mkdir(parents=True)
+            (baseline_root / "docs").mkdir(parents=True)
+            facts_path = root / "canonical-facts.json"
+            facts_path.write_text(
+                serialize_canonical_facts_artifact(current_model),
+                encoding="utf-8",
+            )
+            (baseline_root / "docs" / "api.md").write_text(
+                render_markdown(current_model),
+                encoding="utf-8",
+            )
+            candidate_path = app_root / "docs" / "api.md"
+            candidate_path.write_text(
+                render_markdown(current_model),
+                encoding="utf-8",
+            )
+
+            with patch(
+                "src.api_doc_sync.cli.load_config",
+                return_value=config,
+            ):
+                no_drift = run(
+                    app_root=str(app_root),
+                    baseline_root=str(baseline_root),
+                    canonical_model_file=str(facts_path),
+                )
+                candidate_path.write_text(
+                    render_markdown(outdated_model),
+                    encoding="utf-8",
+                )
+                drift = run(
+                    app_root=str(app_root),
+                    baseline_root=str(baseline_root),
+                    canonical_model_file=str(facts_path),
+                )
+
+        self.assertEqual(no_drift.exit_code, 0)
+        self.assertFalse(no_drift.report["candidate_has_drift"])
+        self.assertEqual(drift.exit_code, 1)
+        self.assertTrue(drift.report["candidate_has_drift"])
+        self.assertEqual(set(drift.report), {
+            "format_version",
+            "has_drift",
+            "candidate_has_drift",
+            "candidate_missing",
+            "baseline_has_drift",
+            "missing_baseline",
+            "changed_fact_group_count",
+            "missing_fact_count",
+            "path_count",
+            "schema_count",
+        })
 
 
 if __name__ == "__main__":

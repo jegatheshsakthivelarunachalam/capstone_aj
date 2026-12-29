@@ -21,6 +21,7 @@ from .github_report import (
 )
 from .lifecycle import ApplicationLifecycle
 from .markdown import render_markdown
+from .model import deserialize_canonical_facts_artifact
 from .openapi import (
     extract_openapi_model,
     parse_openapi_document,
@@ -42,12 +43,16 @@ class CliResult:
         self.report = report
 
 
+REPORT_FORMAT_VERSION = 1
+
+
 def run(
     config_path: str = ".github/doc-sync.yml",
     app_root: str | os.PathLike[str] | None = None,
     baseline_root: str | os.PathLike[str] | None = None,
     openapi_file: str | os.PathLike[str] | None = None,
     protected_config_path: str | os.PathLike[str] | None = None,
+    canonical_model_file: str | os.PathLike[str] | None = None,
 ) -> CliResult:
     config = load_config(
         config_path,
@@ -57,13 +62,32 @@ def run(
     with tempfile.TemporaryDirectory(prefix="api-doc-sync-") as temp_dir:
         temp = Path(temp_dir)
 
-        if openapi_file is not None:
-            # Analyze the previously fetched and validated OpenAPI artifact.
+        if openapi_file is not None and canonical_model_file is not None:
+            raise ArtifactError(
+                "Only one saved API input may be provided."
+            )
+        if canonical_model_file is not None:
+            try:
+                canonical_content = Path(canonical_model_file).read_bytes()
+            except OSError:
+                raise ArtifactError(
+                    "Canonical API facts artifact could not be read."
+                ) from None
+
+            try:
+                model = deserialize_canonical_facts_artifact(
+                    canonical_content
+                )
+            except ValueError:
+                raise ArtifactError(
+                    "Canonical API facts artifact is invalid."
+                ) from None
+        elif openapi_file is not None:
             try:
                 openapi_content = Path(openapi_file).read_bytes()
             except OSError:
                 raise ArtifactError(
-                    "OpenAPI artifact could not be read."
+                    "OpenAPI document could not be read."
                 ) from None
 
             model = extract_openapi_model(
@@ -170,40 +194,36 @@ def run(
             else list(model.missing_facts)
         )
 
+        baseline_has_drift = bool(
+            baseline_drift and baseline_drift.has_drift
+        )
+        changed_fact_group_count = (
+            len(candidate_drift.changed_facts)
+            if candidate_drift is not None
+            else 0
+        )
+        path_count = (
+            candidate_drift.path_count
+            if candidate_drift is not None
+            else len(model.to_dict()["paths"])
+        )
+        schema_count = (
+            candidate_drift.schema_count
+            if candidate_drift is not None
+            else len(model.to_dict()["schemas"])
+        )
+
         report = {
-            # PR pass/fail is based on the PR candidate documentation.
-            "has_drift": candidate_has_drift,
+            "format_version": REPORT_FORMAT_VERSION,
+            "has_drift": baseline_has_drift or candidate_has_drift,
             "candidate_has_drift": candidate_has_drift,
             "candidate_missing": candidate_missing,
-
-            # Trusted baseline drift remains visible for reporting.
-            "baseline_has_drift": bool(
-                baseline_drift and baseline_drift.has_drift
-            ),
+            "baseline_has_drift": baseline_has_drift,
             "missing_baseline": missing_baseline,
-
-            "changed_facts": (
-                list(candidate_drift.changed_facts)
-                if candidate_drift
-                else []
-            ),
-            "missing_facts": missing_facts,
-            "changes": (
-                getattr(candidate_drift, "changes", {})
-                if candidate_drift
-                else {}
-            ),
-            "path_count": (
-                candidate_drift.path_count
-                if candidate_drift
-                else len(model.to_dict()["paths"])
-            ),
-            "schema_count": (
-                candidate_drift.schema_count
-                if candidate_drift
-                else len(model.to_dict()["schemas"])
-            ),
-            "patch_path": str(patch_path),
+            "changed_fact_group_count": changed_fact_group_count,
+            "missing_fact_count": len(missing_facts),
+            "path_count": path_count,
+            "schema_count": schema_count,
         }
 
         # An outdated trusted baseline alone does not fail the PR.
@@ -258,7 +278,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--openapi-file",
         default=None,
         help=(
-            "Use a saved OpenAPI document instead of starting "
+            "Use a saved OpenAPI document instead of starting the application."
+        ),
+    )
+    parser.add_argument(
+        "--canonical-model-file",
+        default=None,
+        help=(
+            "Use a validated canonical facts artifact instead of starting "
             "the application."
         ),
     )
@@ -280,6 +307,7 @@ def main(argv: list[str] | None = None) -> int:
             args.baseline_root,
             args.openapi_file,
             args.protected_config,
+            args.canonical_model_file,
         )
     except ApiDocSyncError as error:
         print(
