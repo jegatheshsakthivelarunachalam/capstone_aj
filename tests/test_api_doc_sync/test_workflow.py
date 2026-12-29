@@ -8,14 +8,30 @@ WORKFLOW_DIR = Path(".github/workflows")
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_stage_one_pauses_pull_request_build_and_keeps_it_gated(self):
+    def test_pull_request_build_is_read_only_and_uses_trusted_engine(self):
         workflow_path = WORKFLOW_DIR / "api-doc-sync.yml"
         workflow_text = workflow_path.read_text(encoding="utf-8")
         workflow = yaml.safe_load(workflow_text)
         triggers = workflow.get("on", workflow.get(True))
 
-        self.assertEqual(list(triggers), ["workflow_dispatch"])
-        self.assertNotIn("pull_request:", workflow_text)
+        self.assertEqual(list(triggers), ["pull_request"])
+        self.assertEqual(
+            triggers["pull_request"]["paths"],
+            [
+                "src/**",
+                "app/**",
+                "openapi/**",
+                "docs/api.md",
+                ".github/doc-sync.yml",
+                ".github/workflows/api-doc-sync-report.yml",
+                ".github/workflows/api-doc-sync.yml",
+                "package.json",
+                "pom.xml",
+                "requirements.txt",
+                "tests/integration/mock_app.py",
+            ],
+        )
+        self.assertNotIn("workflow_dispatch", triggers)
         self.assertIn("windows-latest", workflow_text)
         self.assertIn("contents: read", workflow_text)
         self.assertNotIn("pull-requests: write", workflow_text)
@@ -45,14 +61,20 @@ class WorkflowTests(unittest.TestCase):
 
         fetch_job = workflow["jobs"]["fetch-openapi"]
         analysis_job = workflow["jobs"]["analyze-docs"]
-        self.assertEqual(
-            fetch_job["if"],
-            "github.event_name == 'pull_request'",
-        )
-        self.assertEqual(
-            analysis_job["if"],
-            "github.event_name == 'pull_request'",
-        )
+        self.assertNotIn("if", fetch_job)
+        self.assertNotIn("if", analysis_job)
+        for job in (fetch_job, analysis_job):
+            trusted_checkout = next(
+                step
+                for step in job["steps"]
+                if step.get("name") == "Checkout trusted API sync engine"
+            )
+            self.assertEqual(
+                trusted_checkout["with"]["ref"],
+                "${{ github.event.repository.default_branch }}",
+            )
+            self.assertFalse(trusted_checkout["with"]["persist-credentials"])
+
         fetch_steps = fetch_job["steps"]
         engine_check_index = next(
             index
