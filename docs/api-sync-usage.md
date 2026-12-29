@@ -96,11 +96,19 @@ api-doc-sync --help
 
 ## Pull-request behavior
 
-The pull-request build uses separate, read-only fetch and analysis jobs. It
-checks out the API sync engine from the protected default branch, the baseline
-from the PR base revision, and the application separately under `pr-app`.
-Checkout credentials are not persisted, and neither job has PR-write
-permissions.
+> **Temporary Stage 1 pause:** The automatic `pull_request` trigger is disabled
+> until canonical artifact support is merged into `main`. The workflow is
+> dispatch-only, and its jobs remain gated to `pull_request`, so a manual
+> dispatch skips the build without fetching OpenAPI or uploading artifacts.
+> The protected `workflow_run` reporter and its security validations are
+> unchanged. Restore the PR trigger only after the canonical-support engine is
+> available on `main`.
+
+When enabled, the pull-request build uses separate, read-only fetch and
+analysis jobs. It checks out the API sync engine from the protected default
+branch, the baseline from the PR base revision, and the application separately
+under `pr-app`. Checkout credentials are not persisted, and neither job has
+PR-write permissions.
 
 The fetch job keeps the raw OpenAPI response in memory and uploads only the
 versioned, validated `canonical-facts.json` as the one-day
@@ -122,7 +130,7 @@ configure repository branch protection to require the **API Documentation
 Sync** check. The reporter comment is informational and does not replace that
 required check.
 
-The workflow runs on matching pull-request file changes and:
+After Stage 1, the workflow will run on matching pull-request file changes and:
 
 1. starts the configured application;
 2. waits up to 5 minutes for health/OpenAPI readiness;

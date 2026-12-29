@@ -68,6 +68,15 @@ and uploads only the explicitly named summary report and documentation patch.
 The reporting component is isolated from PR code, secret-bearing configuration,
 and raw OpenAPI content.
 
+**Temporary Stage 1 rollout state:** The automatic `pull_request` trigger is
+disabled until canonical artifact support is merged into `main`. The build
+workflow is dispatch-only, and both build jobs are gated to PR events; manual
+dispatch therefore skips without fetching or uploading artifacts. Trusted
+default-branch checkout, read-only permissions, credential protections, and
+canonical preflight/validation remain in place. The protected `workflow_run`
+reporter is unchanged. Restore the PR trigger only after the updated engine is
+available on `main`.
+
 ## 4. Security and trust boundaries
 
 ### 4.1 Fork pull requests

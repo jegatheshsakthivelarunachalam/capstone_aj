@@ -2,25 +2,14 @@
 name: API Documentation Sync
 
 on:
-  pull_request:
-    paths:
-      - "src/**"
-      - "app/**"
-      - "openapi/**"
-      - "docs/api.md"
-      - ".github/doc-sync.yml"
-      - ".github/workflows/api-doc-sync-report.yml"
-      - ".github/workflows/api-doc-sync.yml"
-      - "package.json"
-      - "pom.xml"
-      - "requirements.txt"
-      - "tests/integration/mock_app.py"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   fetch-openapi:
+    if: github.event_name == 'pull_request'
     name: Fetch OpenAPI from PR application
     runs-on: windows-latest
     permissions:
@@ -51,6 +40,15 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install -e .
 
+      - name: Check trusted engine canonical artifact support
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+        run: >-
+          python -c "from api_doc_sync.model import
+          deserialize_canonical_facts_artifact; from api_doc_sync.cli import
+          build_arg_parser; build_arg_parser().parse_args(['--canonical-model-file',
+          'build/facts/canonical-facts.json'])"
+
       - name: Start PR application and fetch OpenAPI
         shell: pwsh
         env:
@@ -62,6 +60,14 @@ jobs:
             --app-root pr-app `
             --output build/canonical-facts.json
 
+      - name: Validate canonical facts before upload
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+        run: >-
+          python -c "from pathlib import Path; from api_doc_sync.model import
+          deserialize_canonical_facts_artifact;
+          deserialize_canonical_facts_artifact(Path('build/canonical-facts.json').read_bytes())"
+
       - name: Upload canonical API facts
         uses: actions/upload-artifact@v4
         with:
@@ -71,6 +77,7 @@ jobs:
           if-no-files-found: error
 
   analyze-docs:
+    if: github.event_name == 'pull_request'
     name: Analyze documentation drift
     runs-on: windows-latest
     needs: fetch-openapi

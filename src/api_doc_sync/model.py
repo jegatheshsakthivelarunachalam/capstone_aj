@@ -902,6 +902,32 @@ def serialize_canonical_facts_artifact(model: CanonicalApiModel) -> str:
     return encoded
 
 
+def _check_canonical_json_nesting(text: str) -> None:
+    depth = 0
+    in_string = False
+    escaped = False
+    maximum_depth = MAX_CANONICAL_NESTING * 4
+
+    for character in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                in_string = False
+            continue
+
+        if character == '"':
+            in_string = True
+        elif character in "[{":
+            depth += 1
+            if depth > maximum_depth:
+                raise ValueError("Canonical facts artifact is invalid JSON.")
+        elif character in "]}":
+            depth = max(0, depth - 1)
+
+
 def deserialize_canonical_facts_artifact(
     content: str | bytes,
 ) -> CanonicalApiModel:
@@ -930,6 +956,7 @@ def deserialize_canonical_facts_artifact(
         return result
 
     try:
+        _check_canonical_json_nesting(text)
         payload = json.loads(
             text,
             object_pairs_hook=unique_object,

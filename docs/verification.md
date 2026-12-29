@@ -157,7 +157,7 @@ created.
 
 ## 10. Overall verification status
 
-The latest local artifact-remediation validation passed: **189 tests**, Python
+An earlier local artifact-remediation validation passed: **189 tests**, Python
 compilation, and YAML parsing. The 7 integration tests and 28 Technical Profile
 tests are included in the 189-test full-suite result. The workflow tests assert
 that the facts artifact uploads only `build/canonical-facts.json` and the
@@ -181,11 +181,23 @@ repository branch protection and review policy are required.
 
 ## 11. Current artifact-remediation validation
 
+### Temporary Stage 1 rollout pause
+
+The automatic `pull_request` trigger for API Documentation Sync is temporarily
+disabled until canonical artifact support is merged into `main`. The workflow
+is dispatch-only and its build jobs are gated to PR events, so manual dispatch
+does not run fetch, analysis, or artifact-upload steps. Trusted-engine
+checkout, read-only permissions, credential protections, canonical preflight
+and validation, and the protected `workflow_run` reporter remain unchanged.
+Do not treat the missing PR check as a successful validation; restore the PR
+trigger only after the canonical-support engine is on `main`.
+
 Fresh local validation:
 
 | Check | Result |
 |---|---|
-| `python -m unittest discover -s tests -q` | **189 passed** |
+| `python -m unittest discover -s tests -q` | **191 passed** |
+| `python -m unittest discover -s tests/test_api_doc_sync -p test_workflow.py -v` | **4 passed** (included in the full suite) |
 | `python -m compileall -q src tests` | **Passed** |
 | Parse both workflows and `.github/doc-sync.yml` with PyYAML | **Passed** |
 | Focused raw-response sentinel and report-artifact test | **Passed** |
@@ -193,7 +205,7 @@ Fresh local validation:
 | Hosted workflow execution or artifact-archive inspection | **Not performed** |
 
 The 7 integration tests and 28 Technical Profile tests are subsets of the
-fresh 189-test full-suite result. The raw-response sentinel was checked against
+fresh 191-test full-suite result. The raw-response sentinel was checked against
 the locally generated canonical facts artifact, report JSON, and patch. The
 exact upload paths were checked from workflow configuration by the workflow
 tests; no hosted artifact archive was produced or inspected. Hosted validation

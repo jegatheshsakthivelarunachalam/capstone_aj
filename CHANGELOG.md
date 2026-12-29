@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **2026-12-29 Stage 1 rollout pause:** Temporarily disable the automatic API
+  Documentation Sync `pull_request` trigger until canonical artifact support
+  is merged into `main`. Manual dispatch skips both PR-gated build jobs; the
+  trusted-engine checks, artifact validation, and protected reporter remain
+  unchanged. The focused workflow tests passed **4 tests**, and the full local
+  suite passed **191 tests** (exit code 0).
 - **2026-12-29 decoder-hardening validation:** Fresh local full-suite execution
   passed **189 tests**, including the 7 integration tests and 28 Technical
   Profile tests. Compilation, YAML parsing, and `git diff --check` passed.

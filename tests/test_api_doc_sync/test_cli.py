@@ -43,6 +43,38 @@ class CliTests(unittest.TestCase):
         self.assertIn("API documentation", completed.stdout)
         self.assertEqual(completed.stderr, "")
 
+    def test_module_invocation_accepts_canonical_model_file(self):
+        repository = Path(__file__).resolve().parents[2]
+        environment = os.environ.copy()
+        source = repository / "src"
+        environment["PYTHONPATH"] = (
+            str(source)
+            + (os.pathsep + environment["PYTHONPATH"])
+            if environment.get("PYTHONPATH")
+            else str(source)
+        )
+
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "api_doc_sync",
+                "--config",
+                ".github/missing-for-arg-parse-test.yml",
+                "--canonical-model-file",
+                "build/facts/canonical-facts.json",
+            ],
+            cwd=repository,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("Configuration file was not found", completed.stderr)
+        self.assertNotIn("unrecognized arguments", completed.stderr)
+
     def test_argument_parser_defaults(self):
         args = build_arg_parser().parse_args([])
         self.assertEqual(args.config, ".github/doc-sync.yml")

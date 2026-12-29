@@ -251,6 +251,14 @@ class CanonicalApiModelTests(unittest.TestCase):
             deserialize_canonical_facts_artifact(json.dumps(payload))
 
     def test_canonical_artifact_decoder_wraps_json_recursion_error(self):
+        with mock.patch(
+            "src.api_doc_sync.model.json.loads",
+            side_effect=RecursionError,
+        ):
+            with self.assertRaisesRegex(ValueError, "invalid JSON"):
+                deserialize_canonical_facts_artifact("{}")
+
+    def test_canonical_artifact_decoder_rejects_excessive_json_nesting(self):
         deeply_nested_json = "[" * 20_000 + "0" + "]" * 20_000
         with self.assertRaisesRegex(ValueError, "invalid JSON"):
             deserialize_canonical_facts_artifact(deeply_nested_json)
