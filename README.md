@@ -94,3 +94,32 @@ python -m unittest discover -s tests -v
 
 See [`docs/`](docs/) for requirements, architecture, design review,
 implementation plan, verification evidence, and the PR-ready summary.
+
+## End-to-End SDLC Orchestrator
+
+Use the **SDLC Orchestrator** custom agent as the single entry point for
+end-to-end project work. It coordinates requirements, architecture, design
+review, implementation planning, implementation, independent review, testing,
+documentation, and closeout. It delegates bounded work to the existing
+Requirements Analyst, SDLC Reviewer, and Technical Profile Builder agents,
+and uses the phase prompts under `.github/prompts/` for the remaining stages.
+
+The orchestrator enforces explicit human approval gates before baselining
+requirements, approving architecture/design/plans, starting implementation,
+and preparing release actions. Commit, push, PR creation/merge, deployment,
+and external publishing each require separate approval.
+
+To use it:
+
+1. Open the repository root in VS Code.
+2. Select **SDLC Orchestrator** in the Copilot agent picker.
+3. Describe the requested project change, or use the `do-sdlc` prompt.
+4. Review the evidence and approve each phase gate before continuing.
+
+Custom-agent subagent invocation requires a compatible VS Code Copilot
+harness. The workspace enables `chat.customAgentInSubagent.enabled` in the parent workspace settings; if the
+selected harness does not support it, the orchestrator must disclose that and
+must not claim specialist delegation occurred.
+
+See [docs/sdlc-orchestration.md](docs/sdlc-orchestration.md) for the phase flow,
+agent responsibilities, approval gates, and limitations.

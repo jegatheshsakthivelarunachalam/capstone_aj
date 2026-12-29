@@ -2,8 +2,9 @@
 
 ## Document status
 
-- **Status:** Proposed implementation plan
-- **Approval state:** Awaiting explicit approval
+- **Status:** Reconciled implementation plan
+- **Approval state:** Approved at Gate P1 on 2026-12-29 for the documented reconciliation scope.
+- **Reconciliation date:** 2026-12-29
 - **Source documents:**
   - [requirements.md](./requirements.md)
   - [architecture.md](./architecture.md)
@@ -13,6 +14,22 @@
 
 This plan describes implementation work only. It does not authorize implementation
 until approved.
+
+## Reconciliation status
+
+Repository inspection indicates that several items previously listed as gaps
+have already been remediated:
+
+- Aggregate drift is implemented as the logical OR of baseline and candidate
+  drift.
+- The PR workflow uses one read-only `api-doc-sync` job.
+- Raw OpenAPI upload and whole-build-directory upload paths are absent.
+- The reporter validates aggregate drift and summary-only report fields.
+- Workflow tests assert the single-job and aggregate-drift contracts.
+
+P1 approval is required before any further production, test, workflow, or
+runtime-configuration edit. In particular, no credential/OIDC enablement should
+be changed until its isolation mechanism is explicitly approved.
 
 ## 1. Objectives
 

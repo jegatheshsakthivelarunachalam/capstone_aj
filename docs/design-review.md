@@ -2,12 +2,32 @@
 
 ## Review status
 
-- **Status:** Approved design review
-- **Review date:** 2026-12-07
+- **Status:** Reconciled design review
+- **Original review date:** 2026-12-07
+- **Reconciliation date:** 2026-12-29
 - **Scope:** Compare the approved requirements and architecture with the current
   implementation, workflows, tests, and available Patient API source evidence.
-- **Changes made by this review:** This document only. No implementation,
+- **Changes made by this reconciliation:** This document only. No implementation,
   workflow, test, requirements, or architecture files were changed.
+
+## Reconciliation summary
+
+The implementation has moved closer to the approved target:
+
+- The pull-request workflow now uses one `api-doc-sync` build job.
+- The build job uses read-only contents permissions and does not use
+  `pull_request_target`.
+- The raw OpenAPI and whole-build-directory artifact paths are no longer present.
+- The workflow uploads explicitly named report and patch artifacts.
+- The CLI computes baseline and candidate drift separately and sets aggregate
+  drift to their logical OR.
+- Workflow tests assert the aggregate-drift reporter contract.
+
+The remaining unresolved design boundary is credential isolation. Authenticated
+fetch support is present in the Python implementation, but PR application code
+and credential-bearing fetch logic must not share credentials until an
+independently reviewed isolation mechanism is established. The local unauthenticated
+Patient mock remains the supported demonstration mode.
 
 ## Executive summary
 
