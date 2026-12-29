@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Reconcile API Documentation Sync requirements, architecture, design review,
+  implementation planning, verification evidence, and PR readiness without
+  adding new runtime behavior.
+- Record the 176-test reconciliation run and remaining credential-isolation,
+  Confluence-revalidation, hosted-reporting, and README whitespace limitations.
 - Add API Documentation Sync CLI, OpenAPI extraction, Markdown rendering,
   semantic drift detection, unified-diff reporting, and mock integration tests.
 - Add GitHub Actions PR build/report jobs and package setup documentation.
