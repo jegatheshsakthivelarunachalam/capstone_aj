@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **2026-12-29 Stage 2 trigger restoration:** Restore the API Documentation
+  Sync `pull_request` trigger with scoped path filters after canonical
+  artifact support became available on `main`. Remove the temporary manual
+  dispatch trigger and PR-only job gates; retain trusted-engine checkout,
+  read-only permissions, credential protections, canonical artifact
+  preflight/validation, and the protected reporter. Hosted artifact and
+  reporter verification remain pending.
 - **2026-12-29 Stage 1 rollout pause:** Temporarily disable the automatic API
   Documentation Sync `pull_request` trigger until canonical artifact support
   is merged into `main`. Manual dispatch skips both PR-gated build jobs; the

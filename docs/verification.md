@@ -181,16 +181,14 @@ repository branch protection and review policy are required.
 
 ## 11. Current artifact-remediation validation
 
-### Temporary Stage 1 rollout pause
+### Stage 2 PR-trigger restoration
 
-The automatic `pull_request` trigger for API Documentation Sync is temporarily
-disabled until canonical artifact support is merged into `main`. The workflow
-is dispatch-only and its build jobs are gated to PR events, so manual dispatch
-does not run fetch, analysis, or artifact-upload steps. Trusted-engine
-checkout, read-only permissions, credential protections, canonical preflight
-and validation, and the protected `workflow_run` reporter remain unchanged.
-Do not treat the missing PR check as a successful validation; restore the PR
-trigger only after the canonical-support engine is on `main`.
+The automatic `pull_request` trigger is restored with the documented path
+filters. The temporary `workflow_dispatch` trigger and PR-only job gates have
+been removed. Trusted-engine checkout, read-only permissions, credential
+protections, canonical preflight and validation-before-upload, and the
+protected `workflow_run` reporter remain in place. This local configuration
+does not verify a hosted workflow run, artifact archive, or reporter execution.
 
 Fresh local validation:
 
