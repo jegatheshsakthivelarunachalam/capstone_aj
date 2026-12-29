@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **2026-12-29 validation clarification:** Fresh local validation passed
+  178 tests, including 7 integration tests and 28 Technical Profile tests.
+  Compilation and workflow/configuration YAML validation passed. This fresh
+  execution supersedes neither the earlier historical 162-test record nor the
+  later reconciliation record of 176 tests; those counts remain project history.
+  Hosted reporter validation, branch protection, fork behavior, authentication,
+  and EPAM requirements revalidation remain pending.
 - Reconcile API Documentation Sync requirements, architecture, design review,
   implementation planning, verification evidence, and PR readiness without
   adding new runtime behavior.
