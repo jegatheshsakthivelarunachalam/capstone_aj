@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **2026-12-29 decoder-hardening validation:** Fresh local full-suite execution
+  passed **189 tests**, including the 7 integration tests and 28 Technical
+  Profile tests. Compilation, YAML parsing, and `git diff --check` passed.
+  Hosted reporter behavior and actual artifact archives still require hosted
+  verification.
+- **2026-12-29 artifact-remediation validation:** An earlier local full-suite
+  execution passed **183 tests**, including the 7 integration tests and 28
+  Technical Profile tests. A local end-to-end sentinel check found no
+  raw-response sentinel in the canonical facts, report JSON, or patch; workflow
+  tests assert the configured artifact upload paths. No hosted workflow run or
+  artifact archive was produced or inspected. Hosted reporter validation,
+  branch protection, fork behavior, authentication/OIDC, and EPAM requirements
+  access remain pending. The earlier 178-test result remains evidence from its
+  separate prior run.
 - **2026-12-29 validation clarification:** Fresh local validation passed
   178 tests, including 7 integration tests and 28 Technical Profile tests.
   Compilation and workflow/configuration YAML validation passed. This fresh

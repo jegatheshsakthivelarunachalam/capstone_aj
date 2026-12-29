@@ -30,33 +30,43 @@ authentication abstractions.
 flowchart LR
     PR[Pull Request] --> WF[Read-only Pull Request Workflow]
 
-    subgraph ReadOnlyBuild[Read-only Build Job]
+    subgraph FetchJob[Read-only Fetch Job]
         WF --> CFG[Configuration Loader]
         CFG --> LIFE[Application Lifecycle]
         LIFE --> APP[Local Application]
         APP --> OAS[Configured OpenAPI Endpoint]
         OAS --> FETCH[OpenAPI Fetcher]
-        FETCH --> VAL[Validator and Extractor]
+        FETCH -->|response bytes in memory| VAL[Validator and Extractor]
         VAL --> REF[Local $ref Resolver]
-        REF --> MODEL[Canonical JSON Fact Model]
-        MODEL --> MD[Markdown Generator]
+        REF --> MODEL[Allowlisted Canonical Facts]
+    end
+
+    subgraph AnalysisJob[Read-only Analysis Job]
+        MODEL -->|one-day facts artifact| FACTS[Validated Canonical Facts]
+        FACTS --> DRIFT[Semantic Drift Engine]
+        BASE[Committed docs/api.md] --> DRIFT
+        PRDOC[PR docs/api.md] --> DRIFT
+        DRIFT --> MD[Markdown Generator]
         MD --> CAND[Candidate docs/api.md]
-        BASE[Committed docs/api.md] --> DRIFT[Semantic Drift Engine]
         CAND --> DRIFT
     end
 
-    DRIFT --> DIFF[Sanitized Unified Diff and Summary]
-    DIFF --> ART[Five-day GitHub Artifact]
+    DRIFT --> DIFF[Sanitized Unified Diff]
+    DRIFT --> SUMMARY[Bounded Summary JSON]
+    DIFF --> ART[Explicit Report and Patch Files]
+    SUMMARY --> ART
     WF -->|workflow_run completed| REPORT[Protected Default-Branch Reporter]
-    ART -->|validated summary data| REPORT
+    ART -->|validated report artifact| REPORT
     REPORT --> COMMENT[Summary-only PR Comment]
-    DIFF --> CHECK[PR Check Result]
+    DRIFT --> CHECK[PR Check Result]
 ```
 
-GitHub Actions is the workflow coordinator. Python components perform process
-startup, OpenAPI fetch and validation, fact extraction, Markdown generation,
-and drift detection. The reporting component is isolated from secret-bearing
-configuration and raw OpenAPI content.
+GitHub Actions runs separate fetch and analysis jobs. The fetch job keeps the
+raw OpenAPI response in memory and transfers only a bounded, versioned,
+allowlisted canonical-facts artifact. The analysis job consumes that artifact
+and uploads only the explicitly named summary report and documentation patch.
+The reporting component is isolated from PR code, secret-bearing configuration,
+and raw OpenAPI content.
 
 ## 4. Security and trust boundaries
 
@@ -72,12 +82,18 @@ The workflow uses the `pull_request` event, never `pull_request_target`.
 - If authentication is required but secrets are unavailable, the workflow
   fails clearly; it does not run a guessed token flow.
 
-The PR build job is read-only at the repository boundary. It sets
+Both PR build jobs are read-only at the repository boundary. They set
 `contents: read`, checks out the sync engine from the protected default branch,
 the baseline from the PR base commit, and the application from the PR head. It
 does not persist checkout credentials or grant PR-write permissions.
 Application startup must be treated as execution of untrusted pull-request
 code.
+
+The fetch job validates and extracts the API response in memory. It uploads
+only `canonical-facts.json`, with an exact field allowlist, strict version/type
+validation, and size/nesting limits. Raw response bytes are not written to a
+workflow file or uploaded. The facts remain API-derived and potentially
+sensitive, so hosted demonstrations use only the public mock API.
 
 Commenting is isolated in `api-doc-sync-report.yml`, a `workflow_run` workflow
 loaded from the protected default branch. It does not check out or execute PR
@@ -148,8 +164,8 @@ Responsibilities:
 - start the application;
 - run the Python pipeline;
 - fail on drift;
-- upload the bounded report/patch artifact for 5 days for the protected
-  reporter.
+- upload the one-file canonical-facts artifact for 1 day between jobs;
+- upload only `api-doc-sync-report.json` and `docs-api.patch` for 5 days.
 
 The workflow never commits or pushes `docs/api.md`.
 
@@ -287,8 +303,11 @@ supported facts and explicit expected/invalid/unresolved missing facts. It is us
 - path and schema counts;
 - missing-fact reporting.
 
-No separate JSON repository artifact is required or proposed. `docs/api.md`
-remains the only documentation output file.
+No JSON repository artifact is required or committed. `docs/api.md` remains the
+only documentation output file. The workflow transfers a separate,
+versioned canonical-facts artifact between its isolated jobs; that artifact
+contains only explicitly allowed model fields and is not the raw OpenAPI
+document.
 
 The Markdown document embeds deterministic HTML-comment metadata for the
 canonical fact model. The metadata is generated from the same canonical model
@@ -341,10 +360,13 @@ The drift engine:
 - produces a unified diff and summary counts.
 
 Before canonical serialization, Markdown generation, unified-diff generation,
-temp artifacts, logs, and PR reporting, redaction is applied consistently.
-Candidate and baseline text may contain secret-like descriptions or schema
-values; these values must be redacted before they reach any diff or report
-artifact.
+temp artifacts, logs, and PR reporting, redaction is applied consistently. The
+canonical-facts artifact is separately versioned, field-allowlisted, type
+validated, and bounded; unrecognized schema fields are rejected. Candidate
+and baseline text may contain secret-like descriptions or schema values; these
+values must be redacted before they reach any diff or report artifact. Pattern
+redaction is defense in depth, not a guarantee that API-derived facts or the
+patch are non-sensitive.
 
 Missing `docs/api.md` is an explicit validation failure because an approved
 baseline is required. The workflow emits a sanitized failure summary and, if
@@ -361,6 +383,8 @@ The protected workflow-run reporting component:
 - includes only status, changed-fact group counts, path/schema/missing-fact
   counts, and links;
 - validates the downloaded summary artifact's size, fields, and count ranges;
+- accepts only versioned summary fields and bounded counts, not detailed
+  paths, schema values, or missing-fact strings;
 - does not check out or execute pull-request files or artifact content;
 - links to the unified-diff artifact retained for 5 days;
 - reports the originating workflow result without changing its check status;

@@ -2,9 +2,14 @@ import unittest
 import base64
 import json
 import re
+from unittest import mock
 
 from src.api_doc_sync.model import (
     CanonicalApiModel,
+    CANONICAL_ARTIFACT_FORMAT,
+    CANONICAL_ARTIFACT_VERSION,
+    MAX_CANONICAL_ARTIFACT_BYTES,
+    MAX_CANONICAL_NESTING,
     HeaderFact,
     NOT_FOUND,
     OperationFact,
@@ -14,7 +19,9 @@ from src.api_doc_sync.model import (
     ResponseFact,
     SchemaFact,
     TagFact,
+    deserialize_canonical_facts_artifact,
     deserialize_metadata,
+    serialize_canonical_facts_artifact,
     serialize_metadata,
 )
 
@@ -111,6 +118,197 @@ class CanonicalApiModelTests(unittest.TestCase):
         self.assertEqual(restored.tags, model.tags)
         self.assertEqual(restored.missing_facts, model.missing_facts)
         self.assertEqual(restored.operations[0].tags, ("Pets", "Read"))
+
+    def test_canonical_artifact_round_trip_is_versioned_and_allowlisted(self):
+        model = CanonicalApiModel(
+            openapi_version="3.1.0",
+            paths=(PathFact(path="/health", summary="Health"),),
+            operations=(
+                OperationFact(
+                    path="/health",
+                    method="get",
+                    responses=(
+                        ResponseFact(status="200", description="OK"),
+                    ),
+                ),
+            ),
+        )
+
+        artifact = serialize_canonical_facts_artifact(model)
+        restored = deserialize_canonical_facts_artifact(artifact)
+        payload = json.loads(artifact)
+
+        self.assertEqual(restored, model.normalized())
+        self.assertEqual(
+            set(payload),
+            {"artifact_format", "artifact_version", "model"},
+        )
+        self.assertEqual(payload["artifact_version"], 1)
+        self.assertNotIn("servers", payload["model"])
+
+    def test_canonical_artifact_rejects_unknown_fields_and_invalid_types(self):
+        model = CanonicalApiModel(
+            openapi_version="3.1.0",
+            operations=(
+                OperationFact(
+                    path="/health",
+                    method="GET",
+                    parameters=(
+                        ParameterFact(
+                            name="limit",
+                            location="query",
+                            required=False,
+                            schema={"type": "integer"},
+                        ),
+                    ),
+                ),
+            ),
+        )
+        payload = json.loads(serialize_canonical_facts_artifact(model))
+        payload["model"]["operations"][0]["parameters"][0]["schema"][
+            "x-private-payload"
+        ] = "raw-response-sentinel"
+        with self.assertRaisesRegex(ValueError, "schema field"):
+            deserialize_canonical_facts_artifact(json.dumps(payload))
+
+        payload = json.loads(serialize_canonical_facts_artifact(model))
+        payload["model"]["operations"][0]["parameters"][0]["required"] = "false"
+        with self.assertRaisesRegex(ValueError, "parameter"):
+            deserialize_canonical_facts_artifact(json.dumps(payload))
+
+        payload["unexpected"] = True
+        with self.assertRaisesRegex(ValueError, "envelope"):
+            deserialize_canonical_facts_artifact(json.dumps(payload))
+
+    def test_canonical_artifact_rejects_unsupported_formats_and_versions(self):
+        artifact = serialize_canonical_facts_artifact(
+            CanonicalApiModel(openapi_version="3.1.0")
+        )
+
+        payload = json.loads(artifact)
+        payload["artifact_format"] = CANONICAL_ARTIFACT_FORMAT + "-unknown"
+        with self.assertRaisesRegex(ValueError, "Unsupported"):
+            deserialize_canonical_facts_artifact(json.dumps(payload))
+
+        payload = json.loads(artifact)
+        payload["artifact_version"] = CANONICAL_ARTIFACT_VERSION + 1
+        with self.assertRaisesRegex(ValueError, "Unsupported"):
+            deserialize_canonical_facts_artifact(json.dumps(payload))
+
+        payload = json.loads(artifact)
+        payload["model"]["model_version"] += 1
+        with self.assertRaisesRegex(ValueError, "model version"):
+            deserialize_canonical_facts_artifact(json.dumps(payload))
+
+    def test_canonical_artifact_enforces_size_and_nesting_limits(self):
+        schema: dict[str, object] = {"type": "string"}
+        for _ in range(MAX_CANONICAL_NESTING + 1):
+            schema = {"allOf": [schema]}
+        model = CanonicalApiModel(
+            schemas=(SchemaFact(name="Deep", schema=schema),),
+        )
+        with self.assertRaisesRegex(ValueError, "schema"):
+            serialize_canonical_facts_artifact(model)
+
+        bounded_model = CanonicalApiModel(openapi_version="3.1.0")
+        with mock.patch(
+            "src.api_doc_sync.model.MAX_CANONICAL_ARTIFACT_BYTES",
+            1,
+        ):
+            with self.assertRaisesRegex(ValueError, "size limit"):
+                serialize_canonical_facts_artifact(bounded_model)
+
+    def test_canonical_artifact_decoder_enforces_size_limit(self):
+        artifact = serialize_canonical_facts_artifact(
+            CanonicalApiModel(openapi_version="3.1.0")
+        ).encode("utf-8")
+        with mock.patch(
+            "src.api_doc_sync.model.MAX_CANONICAL_ARTIFACT_BYTES",
+            len(artifact) - 1,
+        ):
+            with self.assertRaisesRegex(ValueError, "size limit"):
+                deserialize_canonical_facts_artifact(artifact)
+
+    def test_canonical_artifact_decoder_rejects_excessive_schema_nesting(self):
+        payload = json.loads(
+            serialize_canonical_facts_artifact(
+                CanonicalApiModel(openapi_version="3.1.0")
+            )
+        )
+        schema: dict[str, object] = {"type": "string"}
+        for _ in range(MAX_CANONICAL_NESTING + 1):
+            schema = {"allOf": [schema]}
+        payload["model"]["schemas"] = [
+            {
+                "media_type": "application/json",
+                "name": "Deep",
+                "schema": schema,
+            },
+        ]
+        payload["model"]["schema_count"] = 1
+
+        with self.assertRaisesRegex(ValueError, "schema"):
+            deserialize_canonical_facts_artifact(json.dumps(payload))
+
+    def test_canonical_artifact_decoder_wraps_json_recursion_error(self):
+        deeply_nested_json = "[" * 20_000 + "0" + "]" * 20_000
+        with self.assertRaisesRegex(ValueError, "invalid JSON"):
+            deserialize_canonical_facts_artifact(deeply_nested_json)
+
+    def test_canonical_artifact_rejects_invalid_schema_keyword_types(self):
+        artifact = serialize_canonical_facts_artifact(
+            CanonicalApiModel(openapi_version="3.1.0")
+        )
+        invalid_schemas = (
+            {"description": 42},
+            {"type": ["string", 42]},
+            {"deprecated": "false"},
+            {"maxItems": 1.5},
+            {"minimum": "zero"},
+            {"enum": "string"},
+        )
+
+        for schema in invalid_schemas:
+            with self.subTest(schema=schema):
+                payload = json.loads(artifact)
+                payload["model"]["schemas"] = [
+                    {
+                        "media_type": "application/json",
+                        "name": "Invalid",
+                        "schema": schema,
+                    },
+                ]
+                payload["model"]["schema_count"] = 1
+                with self.assertRaisesRegex(ValueError, "schema"):
+                    deserialize_canonical_facts_artifact(
+                        json.dumps(payload)
+                    )
+
+    def test_canonical_artifact_preserves_valid_schema_keyword_forms(self):
+        model = CanonicalApiModel(
+            openapi_version="3.1.0",
+            schemas=(
+                SchemaFact(
+                    name="Compat",
+                    schema={
+                        "type": ["object", "null"],
+                        "nullable": True,
+                        "exclusiveMaximum": False,
+                        "maximum": 10,
+                        "required": ["name"],
+                        "properties": {
+                            "name": {"type": "string"},
+                        },
+                    },
+                ),
+            ),
+        )
+
+        restored = deserialize_canonical_facts_artifact(
+            serialize_canonical_facts_artifact(model)
+        )
+
+        self.assertEqual(restored, model.normalized())
 
     def test_old_metadata_without_tags_remains_compatible(self):
         model = CanonicalApiModel.from_dict(

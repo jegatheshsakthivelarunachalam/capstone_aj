@@ -96,10 +96,20 @@ api-doc-sync --help
 
 ## Pull-request behavior
 
-The pull-request build is read-only and checks out the API sync engine from
-the protected default branch, the baseline from the PR base revision, and the
-application separately under `pr-app`. Checkout credentials are not persisted.
-The build uploads a report and patch but has no PR-write permissions.
+The pull-request build uses separate, read-only fetch and analysis jobs. It
+checks out the API sync engine from the protected default branch, the baseline
+from the PR base revision, and the application separately under `pr-app`.
+Checkout credentials are not persisted, and neither job has PR-write
+permissions.
+
+The fetch job keeps the raw OpenAPI response in memory and uploads only the
+versioned, validated `canonical-facts.json` as the one-day
+`api-doc-sync-facts` artifact. The analysis job uploads exactly
+`api-doc-sync-report.json` and `docs-api.patch` in the five-day
+`api-doc-sync-report` artifact; it does not upload the whole build directory
+or the raw OpenAPI document. Canonical facts and the generated patch remain
+API-derived and potentially sensitive. Use only the public mock API for hosted
+demonstrations.
 
 Commenting is handled by
 [api-doc-sync-report.yml](../.github/workflows/api-doc-sync-report.yml), a
@@ -116,13 +126,14 @@ The workflow runs on matching pull-request file changes and:
 
 1. starts the configured application;
 2. waits up to 5 minutes for health/OpenAPI readiness;
-3. fetches the live OpenAPI document with approved limits and retries;
-4. renders candidate `docs/api.md`;
-5. compares semantic facts with the committed baseline;
-6. uploads a unified diff for 5 days on drift;
-7. fails the pull-request check on drift;
-8. uploads the report and patch artifact for 5 days;
-9. lets the protected reporter update one summary-only PR comment.
+3. fetches and validates the OpenAPI response in memory;
+4. extracts allowlisted canonical facts and transfers only those facts between
+   the isolated jobs;
+5. renders candidate facts and compares PR documentation with the committed
+   baseline;
+6. uploads the explicit summary report and unified-diff patch for 5 days;
+7. fails the pull-request check when the PR candidate drifts;
+8. lets the protected reporter update one summary-only PR comment.
 
 The workflow never commits or pushes generated documentation.
 
@@ -130,7 +141,12 @@ The workflow never commits or pushes generated documentation.
 
 - Never store credential values in `.github/doc-sync.yml`.
 - Never pass credentials through `startup_command` or process arguments.
-- Raw response bodies and authorization headers are not printed.
-- `docs/api.md`, metadata, diffs, temporary artifacts, and reports are redacted.
+- Raw response bodies and authorization headers are not printed, written to a
+  workflow file, or uploaded.
+- The canonical transfer artifact has a strict versioned field allowlist,
+  type validation, and size/nesting limits.
+- Pattern-based redaction is defense in depth, not a guarantee: canonical
+  facts, generated Markdown, and the documentation patch may contain sensitive
+  API-derived information.
 - External `$ref` values are not fetched.
 - Fork build jobs use read-only repository permissions.

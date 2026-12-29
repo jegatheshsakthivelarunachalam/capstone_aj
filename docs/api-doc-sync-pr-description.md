@@ -15,7 +15,10 @@ protected summary reporting and no automatic documentation commits or pushes.
   OR behavior.
 - Confirm the pull-request build is read-only and uses a protected
   `workflow_run` reporter.
-- Confirm raw OpenAPI and whole-build-directory artifact paths are excluded.
+- Transfer only strict, versioned canonical facts between isolated jobs; do
+  not write or upload the raw OpenAPI response.
+- Upload only the named summary report and documentation patch, never the
+  whole build directory.
 - Preserve the independent Technical Profile Generator scope.
 - Document remaining credential-isolation and hosted-reporter limitations.
 
@@ -45,7 +48,10 @@ protected summary reporting and no automatic documentation commits or pushes.
 - [ ] Confirm requirements traceability in `/docs/requirements.md`.
 - [ ] Review aggregate baseline/candidate drift behavior.
 - [ ] Verify the workflow remains read-only and uses the protected reporter.
-- [ ] Confirm raw OpenAPI and whole-build artifacts are not uploaded.
+- [ ] Confirm canonical-facts artifact contains only allowlisted facts and no
+  raw OpenAPI response.
+- [ ] Confirm the report artifact contains only the named summary JSON and
+  documentation patch.
 - [ ] Review secret redaction and redaction limitations.
 - [ ] Confirm credential/OIDC isolation remains disabled pending approval.
 - [ ] Decide whether hosted reporter verification is required before merge.

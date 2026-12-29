@@ -8,11 +8,11 @@ Command:
 python -m unittest discover -s tests -v
 ```
 
-Fresh validation result:
+Previous validation snapshot:
 
 **178 tests passed**, exit code `0`.
 
-This fresh full-suite result includes:
+That full-suite result included:
 
 - **7 integration tests**.
 - **28 Technical Profile tests**.
@@ -23,7 +23,8 @@ reporting, security controls, and integration behavior.
 
 This result is not a fresh execution of the earlier **162-test** or
 **176-test** historical snapshots. The 162 and 176 counts remain historical
-records and must not be presented as this run.
+records and must not be presented as this run. The later artifact-remediation
+run passed 189 tests; see section 11.
 
 ## 2. Python compilation
 
@@ -33,7 +34,7 @@ Command:
 python -m compileall -q src tests
 ```
 
-Recorded result: **Passed.**
+Previously recorded result: **Passed**.
 
 ## 3. Git diff validation
 
@@ -43,7 +44,9 @@ Command:
 git diff --check
 ```
 
-Recorded result: **Passed** in this remediation.
+Current read-only review result: **Passed**, exit code `0`. This check was run
+during the final read-only review, not during the earlier artifact-remediation
+test/build validation.
 
 ## 4. YAML validation
 
@@ -125,7 +128,7 @@ These assets provide structured guidance for the development lifecycle. Their pr
 3. **No automatic documentation commits:** The system generates reports and patches but does not automatically commit or push generated documentation.
 4. **Python version coverage:** Python 3.10 was not available for local verification. Refer to the hosted test workflow for its version-specific result.
 
-## 9. Remediation follow-up
+## 9. Previous remediation follow-up (178-test validation snapshot)
 
 The approved remediation addressed request-body extraction, tags and declared
 OpenAPI ordering, summary-only comments, missing-fact counts, and workflow
@@ -154,10 +157,19 @@ created.
 
 ## 10. Overall verification status
 
-The local remediation suite, integration tests, compilation, YAML validation,
-and whitespace check passed. The updated GitHub Actions workflow has only been
-validated locally; no hosted run of the protected reporter was available in
-this remediation.
+The latest local artifact-remediation validation passed: **189 tests**, Python
+compilation, and YAML parsing. The 7 integration tests and 28 Technical Profile
+tests are included in the 189-test full-suite result. The workflow tests assert
+that the facts artifact uploads only `build/canonical-facts.json` and the
+report artifact uploads only `build/api-doc-sync-report.json` and
+`build/docs-api.patch`. A local end-to-end sentinel test confirmed that the raw
+response sentinel is absent from the canonical facts, report JSON, and patch,
+and that local report generation produces exactly the two expected report
+files.
+
+These are local tests and configured-path checks, not inspection of a hosted
+GitHub Actions artifact archive. No hosted run of the protected reporter was
+performed.
 
 The earlier hosted PR demonstration confirms that the former build detected
 intentional drift. The new protected reporter's hosted execution remains
@@ -166,3 +178,24 @@ intentional drift. The new protected reporter's hosted execution remains
 The remaining trust limitation is documented above: the report artifact is
 untrusted and the PR build workflow can be changed by a contributor, so
 repository branch protection and review policy are required.
+
+## 11. Current artifact-remediation validation
+
+Fresh local validation:
+
+| Check | Result |
+|---|---|
+| `python -m unittest discover -s tests -q` | **189 passed** |
+| `python -m compileall -q src tests` | **Passed** |
+| Parse both workflows and `.github/doc-sync.yml` with PyYAML | **Passed** |
+| Focused raw-response sentinel and report-artifact test | **Passed** |
+| No-drift and drift behavior tests | **Passed in the full suite** |
+| Hosted workflow execution or artifact-archive inspection | **Not performed** |
+
+The 7 integration tests and 28 Technical Profile tests are subsets of the
+fresh 189-test full-suite result. The raw-response sentinel was checked against
+the locally generated canonical facts artifact, report JSON, and patch. The
+exact upload paths were checked from workflow configuration by the workflow
+tests; no hosted artifact archive was produced or inspected. Hosted validation
+of the protected reporter, branch protection, fork behavior, authentication
+and OIDC, and EPAM requirements access remain pending.

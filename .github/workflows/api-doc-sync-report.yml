@@ -61,12 +61,11 @@ jobs:
                     "baseline_has_drift",
                     "candidate_has_drift",
                     "candidate_missing",
-                    "changes",
-                    "changed_facts",
+                    "changed_fact_group_count",
+                    "format_version",
                     "has_drift",
                     "missing_baseline",
-                    "missing_facts",
-                    "patch_path",
+                    "missing_fact_count",
                     "path_count",
                     "schema_count"
                   ];
@@ -79,13 +78,6 @@ jobs:
                     typeof parsed === "object" &&
                     !Array.isArray(parsed);
 
-                  const validStrings = (items, maxItems, maxLength) =>
-                    Array.isArray(items) &&
-                    items.length <= maxItems &&
-                    items.every(
-                      item => typeof item === "string" && item.length <= maxLength
-                    );
-
                   const validCount = (value, max) =>
                     Number.isSafeInteger(value) &&
                     value >= 0 &&
@@ -94,6 +86,7 @@ jobs:
                   if (
                     isObject &&
                     JSON.stringify(actualKeys) === JSON.stringify(allowedKeys) &&
+                    parsed.format_version === 1 &&
                     typeof parsed.baseline_has_drift === "boolean" &&
                     typeof parsed.candidate_has_drift === "boolean" &&
                     typeof parsed.candidate_missing === "boolean" &&
@@ -101,19 +94,14 @@ jobs:
                     parsed.has_drift ===
                       (parsed.baseline_has_drift || parsed.candidate_has_drift) &&
                     typeof parsed.missing_baseline === "boolean" &&
-                    validStrings(parsed.changed_facts, 16, 128) &&
-                    validStrings(parsed.missing_facts, 100000, 2048) &&
+                    validCount(parsed.changed_fact_group_count, 5) &&
+                    validCount(parsed.missing_fact_count, 100000) &&
                     validCount(parsed.path_count, 500) &&
                     validCount(parsed.schema_count, 500) &&
-                    parsed.changes !== null &&
-                    typeof parsed.changes === "object" &&
-                    !Array.isArray(parsed.changes) &&
-                    typeof parsed.patch_path === "string" &&
-                    parsed.patch_path.length <= 4096 &&
-                    !(parsed.has_drift && run.conclusion === "success") &&
+                    !(parsed.candidate_has_drift && run.conclusion === "success") &&
                     !(parsed.candidate_missing && run.conclusion === "success") &&
                     !(parsed.missing_baseline && run.conclusion === "success") &&
-                    !(parsed.missing_facts.length > 0 && run.conclusion === "success")
+                    !(parsed.missing_fact_count > 0 && run.conclusion === "success")
                   ) {
                     report = parsed;
                     reportInvalid = false;
@@ -151,9 +139,9 @@ jobs:
               ? "## API documentation baseline missing"
               : report.candidate_missing
               ? "## PR API documentation missing"
-              : report.has_drift
+              : report.candidate_has_drift
               ? "## PR API documentation drift detected"
-              : report.missing_facts.length > 0
+              : report.missing_fact_count > 0
               ? "## PR API documentation is incomplete"
               : run.conclusion === "success"
               ? "## PR API documentation is up to date"
@@ -163,10 +151,10 @@ jobs:
               marker,
               statusTitle,
               `- Trusted baseline drift: ${report ? (report.baseline_has_drift ? "Yes" : "No") : "Unknown"}`,
-              `- Changed fact groups: ${report ? report.changed_facts.length : 0}`,
+              `- Changed fact groups: ${report ? report.changed_fact_group_count : 0}`,
               `- Paths: ${report ? report.path_count : 0}`,
               `- Schemas: ${report ? report.schema_count : 0}`,
-              `- Missing facts: ${report ? report.missing_facts.length : 0}`,
+              `- Missing facts: ${report ? report.missing_fact_count : 0}`,
               `[Workflow run](${context.serverUrl}/${owner}/${repo}/actions/runs/${runId})`
             ];
 

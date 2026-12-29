@@ -60,13 +60,13 @@ jobs:
           python -m api_doc_sync.fetch_artifact `
             --config pr-app/.github/doc-sync.yml `
             --app-root pr-app `
-            --output build/openapi.json
+            --output build/canonical-facts.json
 
-      - name: Upload OpenAPI artifact
+      - name: Upload canonical API facts
         uses: actions/upload-artifact@v4
         with:
-          name: openapi-spec
-          path: build/openapi.json
+          name: api-doc-sync-facts
+          path: build/canonical-facts.json
           retention-days: 1
           if-no-files-found: error
 
@@ -110,11 +110,11 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install -e .
 
-      - name: Download validated OpenAPI artifact
+      - name: Download validated canonical API facts
         uses: actions/download-artifact@v4
         with:
-          name: openapi-spec
-          path: build/openapi
+          name: api-doc-sync-facts
+          path: build/facts
 
       - name: Generate documentation and check drift
         shell: pwsh
@@ -126,7 +126,7 @@ jobs:
             --config .github/doc-sync.yml `
             --app-root pr-app `
             --baseline-root baseline `
-            --openapi-file build/openapi/openapi.json `
+            --canonical-model-file build/facts/canonical-facts.json `
             --report build/api-doc-sync-report.json `
             --patch build/docs-api.patch
 
@@ -135,6 +135,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: api-doc-sync-report
-          path: build/
+          path: |
+            build/api-doc-sync-report.json
+            build/docs-api.patch
           retention-days: 5
           if-no-files-found: warn
