@@ -8,11 +8,22 @@ Command:
 python -m unittest discover -s tests -v
 ```
 
-Recorded result:
+Fresh validation result:
 
-**162 tests passed.**
+**178 tests passed**, exit code `0`.
 
-The suite covers the API Documentation Sync implementation, Technical Profile functionality, configuration, OpenAPI processing, semantic drift detection, reporting, security controls, and integration behavior.
+This fresh full-suite result includes:
+
+- **7 integration tests**.
+- **28 Technical Profile tests**.
+
+The suite covers the API Documentation Sync implementation, Technical Profile
+functionality, configuration, OpenAPI processing, semantic drift detection,
+reporting, security controls, and integration behavior.
+
+This result is not a fresh execution of the earlier **162-test** or
+**176-test** historical snapshots. The 162 and 176 counts remain historical
+records and must not be presented as this run.
 
 ## 2. Python compilation
 
@@ -42,8 +53,8 @@ Command:
 python -c "import yaml, pathlib; files=['.github/workflows/api-doc-sync.yml','.github/workflows/api-doc-sync-report.yml','.github/doc-sync.yml']; [yaml.safe_load(pathlib.Path(f).read_text(encoding='utf-8')) for f in files]; print('YAML valid')"
 ```
 
-Recorded result: **Both Actions workflows and the sync configuration YAML
-valid.**
+Fresh validation result: **All Actions workflows and the sync configuration
+YAML parsed successfully.**
 
 ## 5. Local API documentation drift demonstration
 
@@ -80,7 +91,8 @@ Recorded historical workflow behavior:
 - **Report API documentation drift:** Succeeded.
 - The pull-request comment displayed detailed changes, including `GET /patients` and the added `Patient` schema fields.
 
-The demonstration validates both drift detection and successful reporting.
+The historical demonstration validates drift detection and the former
+reporting workflow only; it does not verify the current protected reporter.
 
 PR #4 is intentionally a drift demonstration. It must not be merged as-is because it introduces deliberate drift.
 
@@ -124,13 +136,17 @@ Post-remediation checks actually executed:
 
 | Check | Result |
 |---|---|
-| `python -m unittest discover -s tests -v` | **162 passed** |
+| `python -m unittest discover -s tests -v` | **178 passed** |
 | `python -m unittest discover -s tests\integration -v` | **7 passed** |
 | `python -m compileall -q src tests` | **Passed** |
 | Parse both workflows and `.github/doc-sync.yml` with PyYAML | **Passed** |
 | `git diff --check` | **Passed** |
 | `git status -- docs/api.md src/doc_sync_capstone` | **No changes** |
 | Hosted execution of the new protected reporter | **NOT VERIFIED** |
+
+The 7 integration tests and 28 Technical Profile tests are subsets of the fresh
+178-test full-suite result. The 162-test and 176-test counts are historical
+snapshots and were not re-executed as part of this validation.
 
 The committed API documentation baseline was not overwritten. No files under
 `src/doc_sync_capstone/` were changed. No commit, push, merge, or PR was

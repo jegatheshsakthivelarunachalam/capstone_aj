@@ -144,13 +144,23 @@ The repository includes these reusable assets. Their presence alone should not b
 
 ## 8. Testing and Verification
 
-The complete test suite was recorded as passing:
+The complete test suite had a fresh local validation run:
 
 ```powershell
 python -m unittest discover -s tests -v
 ```
 
-**Recorded result: 162 tests passed.**
+**Fresh result: 178 tests passed**, exit code `0`.
+
+The fresh full-suite run included:
+
+- **7 integration tests**.
+- **28 Technical Profile tests**.
+
+Earlier verification records of **162 tests passed** and later reconciliation
+records of **176 tests passed** are preserved as historical evidence. They
+describe earlier snapshots and are not the result of the fresh 178-test
+execution recorded above.
 
 Additional recorded verification:
 
