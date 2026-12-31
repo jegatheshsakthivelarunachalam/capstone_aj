@@ -1,4 +1,5 @@
-"""Isolated test-only mock application for T16 readiness and OpenAPI fixtures."""
+
+"""Isolated test application for API readiness and OpenAPI integration tests."""
 
 from __future__ import annotations
 
@@ -14,7 +15,10 @@ class MockApplication:
         openapi_document: dict[str, Any] | None = None,
         *,
         mode: str = "success",
+        include_appointments: bool = False,
     ) -> None:
+        self.include_appointments = include_appointments
+
         self.openapi_document = openapi_document or {
             "openapi": "3.1.0",
             "paths": {
@@ -44,7 +48,7 @@ class MockApplication:
                             }
                         }
                     }
-                }
+                },
             },
             "components": {
                 "schemas": {
@@ -54,12 +58,50 @@ class MockApplication:
                             "patient_id": {"type": "integer"},
                             "first_name": {"type": "string"},
                             "email": {"type": "string"},
-                            "phone": {"type": "string"}
-                        }
+                            "phone": {"type": "string"},
+                        },
                     }
                 }
-            }
+            },
         }
+
+        if include_appointments:
+            self.openapi_document.setdefault("paths", {})["/appointments"] = {
+                "get": {
+                    "summary": "List appointments",
+                    "description": "Retrieve scheduled patient appointments.",
+                    "responses": {
+                        "200": {
+                            "description": "Appointment list",
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "appointment_id": {
+                                                    "type": "integer"
+                                                },
+                                                "patient_id": {
+                                                    "type": "integer"
+                                                },
+                                                "appointment_date": {
+                                                    "type": "string",
+                                                    "format": "date",
+                                                },
+                                                "status": {
+                                                    "type": "string"
+                                                },
+                                            },
+                                        },
+                                    }
+                                }
+                            },
+                        }
+                    },
+                }
+            }
 
         self.mode = mode
         self.server: ThreadingHTTPServer | None = None
@@ -93,6 +135,21 @@ class MockApplication:
                     )
                     return
 
+                if self.path == "/appointments" and owner.include_appointments:
+                    owner._send(
+                        self,
+                        200,
+                        [
+                            {
+                                "appointment_id": 101,
+                                "patient_id": 1,
+                                "appointment_date": "2027-01-15",
+                                "status": "scheduled",
+                            }
+                        ],
+                    )
+                    return
+
                 if self.path in {"/health", "/openapi.json"}:
                     content = (
                         owner.openapi_document
@@ -110,7 +167,7 @@ class MockApplication:
     def _send(
         handler: BaseHTTPRequestHandler,
         status: int,
-        payload: dict[str, Any],
+        payload: Any,
     ) -> None:
         body = json.dumps(payload, sort_keys=True).encode("utf-8")
         MockApplication._send_bytes(
@@ -159,8 +216,13 @@ def start_mock_application(
     openapi_document: dict[str, Any] | None = None,
     *,
     mode: str = "success",
+    include_appointments: bool = False,
 ) -> tuple[MockApplication, str]:
-    application = MockApplication(openapi_document, mode=mode)
+    application = MockApplication(
+        openapi_document,
+        mode=mode,
+        include_appointments=include_appointments,
+    )
     base_url = application.start()
     return application, base_url
 
@@ -169,7 +231,7 @@ def main() -> int:
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="Run the test-only API OpenAPI fixture."
+        description="Run the API documentation integration-test application."
     )
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument(
@@ -177,9 +239,17 @@ def main() -> int:
         choices=["success", "slow", "malformed", "oversized"],
         default="success",
     )
+    parser.add_argument(
+        "--include-appointments",
+        action="store_true",
+        help="Expose the appointments API and include it in OpenAPI.",
+    )
     args = parser.parse_args()
 
-    application = MockApplication(mode=args.mode)
+    application = MockApplication(
+        mode=args.mode,
+        include_appointments=args.include_appointments,
+    )
     application.server = ThreadingHTTPServer(
         ("127.0.0.1", args.port),
         application.handler,
